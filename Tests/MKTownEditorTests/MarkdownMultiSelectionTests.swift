@@ -3,6 +3,18 @@ import XCTest
 @testable import MKTownEditor
 
 final class MarkdownMultiSelectionTests: XCTestCase {
+    func testClipboardUsesAllSelectedTextInDocumentOrder() {
+        let source = "one\ntwo\nthree"
+        let ranges = [NSRange(location: 8, length: 5), NSRange(location: 0, length: 0),
+                      NSRange(location: 4, length: 3)]
+        XCTAssertEqual(MarkdownMultipleSelections.clipboardText(in: source, selections: ranges, separator: ""),
+                       "twothree")
+        XCTAssertEqual(MarkdownMultipleSelections.clipboardText(in: source, selections: ranges, separator: "\n"),
+                       "two\nthree")
+        XCTAssertNil(MarkdownMultipleSelections.clipboardText(
+            in: source, selections: [NSRange(location: 0, length: 0)], separator: ""))
+    }
+
     func testBoldAppliesToSeparateRangesAsOneEditAndPreservesSelections() throws {
         let source = "one and two"
         let plan = try XCTUnwrap(MarkdownMultiSelectionPlan.make(style: .bold, source: source,

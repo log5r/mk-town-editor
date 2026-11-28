@@ -2173,6 +2173,37 @@ final class EditorTextView: NSTextView {
         return super.completions(forPartialWordRange: charRange, indexOfSelectedItem: index)
     }
 
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        guard let selectionsWithCarets else { return super.writablePasteboardTypes }
+        return selectionsWithCarets.contains(where: { $0.length > 0 }) ? [.string] : []
+    }
+
+    override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard let selectionsWithCarets else { return super.writeSelection(to: pasteboard, type: type) }
+        guard type == .string,
+              let text = MarkdownMultipleSelections.clipboardText(in: sourceText,
+                   selections: selectionsWithCarets, separator: "") else { return false }
+        return pasteboard.setString(text, forType: type)
+    }
+
+    override func copy(_ sender: Any?) {
+        guard selectionsWithCarets != nil else { return super.copy(sender) }
+        copySelectionsWithCarets()
+    }
+
+    override func cut(_ sender: Any?) {
+        guard selectionsWithCarets != nil else { return super.cut(sender) }
+        guard let ranges = rangesForMultipleEdit, copySelectionsWithCarets() else { return }
+        replaceMultipleSelections(in: ranges, with: "")
+    }
+
+    @discardableResult
+    private func copySelectionsWithCarets() -> Bool {
+        let types = writablePasteboardTypes
+        guard !types.isEmpty else { return false }
+        return writeSelection(to: imagePasteboard, types: types)
+    }
+
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
         if let ranges = rangesForMultipleEdit, let raw = imagePasteboard.string(forType: .string) {
@@ -2608,6 +2639,7 @@ final class EditorTextView: NSTextView {
 
     /// Menus validate their items again just before showing them, so availability must come from here.
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let available = clipboardAvailability(for: menuItem.action) { return available }
         if menuItem.action == #selector(performMarkdownCommand(_:)) {
             guard let command = menuItem.representedObject as? EditorCommand else { return false }
             return command.canExecute(in: commandModel)
@@ -2619,6 +2651,19 @@ final class EditorTextView: NSTextView {
             return isEditable
         }
         return super.validateMenuItem(menuItem)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        clipboardAvailability(for: item.action) ?? super.validateUserInterfaceItem(item)
+    }
+
+    private func clipboardAvailability(for action: Selector?) -> Bool? {
+        guard let selectionsWithCarets else { return nil }
+        switch action {
+        case #selector(copy(_:)): return selectionsWithCarets.contains(where: { $0.length > 0 })
+        case #selector(cut(_:)): return isEditable && selectionsWithCarets.contains(where: { $0.length > 0 })
+        default: return nil
+        }
     }
 
     // The standard Edit submenus send these actions through the AppKit responder chain.

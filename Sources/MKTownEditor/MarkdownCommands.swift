@@ -272,7 +272,7 @@ struct MarkdownCommands: Commands {
     @FocusedValue(\.markdownEditorModel) private var editorModel
     @FocusedValue(\.editorSelectedRanges) private var editorSelectedRanges
 
-    private var editorHasTextSelection: Bool { (editorSelectedRanges?.first?.length ?? 0) > 0 }
+    private var editorHasTextSelection: Bool { editorSelectedRanges?.contains { $0.length > 0 } == true }
     @FocusedValue(\.goToLineAction) private var goToLineAction
     @FocusedValue(\.goToHeadingAction) private var goToHeadingAction
     @FocusedValue(\.navigationHistoryActions) private var navigationHistoryActions

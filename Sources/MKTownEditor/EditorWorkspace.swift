@@ -2789,11 +2789,10 @@ struct EditorWorkspace: View {
     }
 
     private func copyRichSelection() {
-        guard let textView = editorModel.textView else { return }
-        let source = textView.editorSource as NSString
-        let selection = textView.selectedRange()
-        guard selection.length > 0, NSMaxRange(selection) <= source.length else { return }
-        let selected = source.substring(with: selection), url = fileURL, dialect = documentContext.markdownDialect
+        guard let textView = editorModel.textView,
+              let selected = MarkdownMultipleSelections.clipboardText(
+                in: textView.editorSource, selections: textView.editorSelectedRanges, separator: "\n") else { return }
+        let url = fileURL, dialect = documentContext.markdownDialect
         let changeCount = NSPasteboard.general.changeCount
         startDocumentOperation {
             try await MarkdownRichClipboard.copyAsync(selected, documentURL: url, to: .general, dialect: dialect,

@@ -192,6 +192,60 @@ final class EditorMultiCursorEditingTests: XCTestCase {
         withExtendedLifetime(coordinator) {}
     }
 
+    func testCopyUsesEverySelectedRangeWhenThePrimarySelectionIsACaret() {
+        let (view, window) = makeEditor("a12bc34d")
+        defer { window.contentView = nil }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        view.imagePasteboard = board
+        let ranges = [NSRange(location: 0, length: 0), NSRange(location: 1, length: 2),
+                      NSRange(location: 4, length: 0), NSRange(location: 5, length: 2)]
+        view.setEditorSelectedRanges(ranges)
+        XCTAssertEqual(view.selectedRange(), ranges[0])
+        let copy = NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        let cut = NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+
+        XCTAssertTrue(view.validateMenuItem(copy))
+        XCTAssertTrue(view.validateUserInterfaceItem(cut))
+        view.copy(nil)
+        XCTAssertEqual(board.string(forType: .string), "1234")
+        XCTAssertEqual(view.string, "a12bc34d")
+        XCTAssertEqual(view.editorSelectedRanges, ranges)
+
+        view.isEditable = false
+        XCTAssertTrue(view.validateUserInterfaceItem(copy))
+        XCTAssertFalse(view.validateMenuItem(cut))
+        board.clearContents()
+        XCTAssertTrue(view.writeSelection(to: board, types: view.writablePasteboardTypes))
+        XCTAssertEqual(board.string(forType: .string), "1234")
+
+        view.setEditorSelectedRanges(carets(0, 4))
+        XCTAssertFalse(view.validateMenuItem(copy))
+        XCTAssertFalse(view.validateUserInterfaceItem(cut))
+        view.copy(nil)
+        XCTAssertEqual(board.string(forType: .string), "1234")
+    }
+
+    func testCutRemovesOnlySelectedRangesAndUsesOneUndo() throws {
+        let source = "a12bc34d"
+        let (view, window) = makeEditor(source)
+        defer { window.contentView = nil }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        view.imagePasteboard = board
+        view.setEditorSelectedRanges([NSRange(location: 0, length: 0), NSRange(location: 1, length: 2),
+                                      NSRange(location: 4, length: 0), NSRange(location: 5, length: 2)])
+
+        view.cut(nil)
+
+        XCTAssertEqual(board.string(forType: .string), "1234")
+        XCTAssertEqual(view.string, "abcd")
+        XCTAssertEqual(view.editorSelectedRanges, carets(0, 1, 2, 3))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(view.string, source)
+    }
+
     private func makeEditor(_ source: String) -> (EditorTextView, NSWindow) {
         let view = EditorTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 160))
         view.isRichText = false

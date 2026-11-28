@@ -72,6 +72,14 @@ enum MarkdownSelectionOccurrences {
 }
 
 enum MarkdownMultipleSelections {
+    static func clipboardText(in source: String, selections: [NSRange], separator: String) -> String? {
+        let text = source as NSString
+        let ranges = selections.filter { $0.length > 0 }.sorted { $0.location < $1.location }
+        guard !ranges.isEmpty, ranges.allSatisfy({ $0.location >= 0 && $0.location <= text.length - $0.length })
+        else { return nil }
+        return ranges.map { text.substring(with: $0) }.joined(separator: separator)
+    }
+
     static func togglingCaret(at location: Int, in selections: [NSRange]) -> [NSRange] {
         var ranges = normalized(selections)
         if let index = ranges.firstIndex(where: {
