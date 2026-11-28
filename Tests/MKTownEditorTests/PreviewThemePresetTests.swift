@@ -125,7 +125,7 @@ final class PreviewThemePresetTests: XCTestCase {
         }
     }
 
-    func testCustomThemeListSkipsPackagesWithoutThemeAndDuplicates() throws {
+    func testCustomThemeListSkipsPackagesWithoutThemeAndKeepsIndependentPackages() throws {
         let first = try load(package())
         let second = try load(package().replacingOccurrences(of: "example.theme", with: "example.copy"))
         let snippetsOnly = try load("""
@@ -133,9 +133,10 @@ final class PreviewThemePresetTests: XCTestCase {
          "snippets":[{"trigger":"sig","template":"text"}]}
         """)
         var settings = AppEditorSettings()
-        XCTAssertEqual(settings.customPreviewThemes, [])
+        let builtInIDs = settings.themeOptions(for: .editor).map(\.id)
         settings.extensionPackages = [first, snippetsOnly, second]
-        XCTAssertEqual(settings.customPreviewThemes, [.extensionTheme(try XCTUnwrap(first.theme))])
+        XCTAssertEqual(settings.themeOptions(for: .editor).map(\.id),
+                       builtInIDs + [.installed(first.id), .installed(second.id)])
     }
 
     func testCustomThemeListRetainsSelectionsWithoutTheirExtension() throws {
@@ -145,9 +146,13 @@ final class PreviewThemePresetTests: XCTestCase {
         settings.editorDarkTheme = theme
         settings.previewLightTheme = theme
 
-        XCTAssertEqual(settings.customPreviewThemes, [theme])
+        let definition = try XCTUnwrap(loaded.theme)
+        let basicCount = ThemeTarget.editor.basicThemes.count + PreviewThemePreset.allCases.count
+        XCTAssertEqual(Array(settings.themeOptions(for: .editor).map(\.id).dropFirst(basicCount)),
+                       [.legacy(definition)])
         settings.extensionPackages = [loaded]
-        XCTAssertEqual(settings.customPreviewThemes, [theme])
+        XCTAssertEqual(Array(settings.themeOptions(for: .editor).map(\.id).dropFirst(basicCount)),
+                       [.installed(loaded.id)])
     }
 
     /// docs/preview-themes.md に載せたサンプルが、そのまま読み込めること。

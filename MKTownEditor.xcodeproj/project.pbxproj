@@ -57,6 +57,8 @@
 		A1000000000000000000001B /* MarkdownTableInsertion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001B /* MarkdownTableInsertion.swift */; };
 		A1000000000000000000001C /* TableInsertionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001C /* TableInsertionSheet.swift */; };
 		A1000000000000000000001D /* EditorPreferencesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001D /* EditorPreferencesView.swift */; };
+		AA0136000000000000000001 /* ThemeLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0136000000000000000002 /* ThemeLibraryView.swift */; };
+		AA0136000000000000000003 /* ThemeLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0136000000000000000004 /* ThemeLibrary.swift */; };
 		4FD734D409534D90A932FCED /* SettingsArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE1A63065A8F42CCB9832A6C /* SettingsArchive.swift */; };
 		BB8495E1B72642CD92D9295D /* SettingsArchiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A63DEF62174C2D86B46880 /* SettingsArchiveView.swift */; };
 		A1000000000000000000001E /* DocumentAnalysisStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001E /* DocumentAnalysisStore.swift */; };
@@ -78,6 +80,7 @@
 		A10000000000000000000031 /* PreviewTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000031 /* PreviewTypography.swift */; };
 		A100000000000000000000F7 /* PreviewThemePreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F7 /* PreviewThemePreset.swift */; };
 		A100000000000000000000F8 /* EditorThemePalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F8 /* EditorThemePalette.swift */; };
+		AA0136000000000000000007 /* ThemeColorEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0136000000000000000008 /* ThemeColorEditing.swift */; };
 		A10000000000000000000032 /* CodeSyntaxHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000032 /* CodeSyntaxHighlighter.swift */; };
 		A10000000000000000000033 /* PreviewRenderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000033 /* PreviewRenderCache.swift */; };
 		A10000000000000000000034 /* RegexSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000034 /* RegexSearch.swift */; };
@@ -267,6 +270,8 @@
 		A2000000000000000000001B /* MarkdownTableInsertion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownTableInsertion.swift; sourceTree = "<group>"; };
 		A2000000000000000000001C /* TableInsertionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableInsertionSheet.swift; sourceTree = "<group>"; };
 		A2000000000000000000001D /* EditorPreferencesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorPreferencesView.swift; sourceTree = "<group>"; };
+		AA0136000000000000000002 /* ThemeLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeLibraryView.swift; sourceTree = "<group>"; };
+		AA0136000000000000000004 /* ThemeLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeLibrary.swift; sourceTree = "<group>"; };
 		EE1A63065A8F42CCB9832A6C /* SettingsArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsArchive.swift; sourceTree = "<group>"; };
 		B6A63DEF62174C2D86B46880 /* SettingsArchiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsArchiveView.swift; sourceTree = "<group>"; };
 		A2000000000000000000001E /* DocumentAnalysisStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentAnalysisStore.swift; sourceTree = "<group>"; };
@@ -288,6 +293,7 @@
 		A20000000000000000000031 /* PreviewTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewTypography.swift; sourceTree = "<group>"; };
 		A200000000000000000000F7 /* PreviewThemePreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewThemePreset.swift; sourceTree = "<group>"; };
 		A200000000000000000000F8 /* EditorThemePalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorThemePalette.swift; sourceTree = "<group>"; };
+		AA0136000000000000000008 /* ThemeColorEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeColorEditing.swift; sourceTree = "<group>"; };
 		A20000000000000000000032 /* CodeSyntaxHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeSyntaxHighlighter.swift; sourceTree = "<group>"; };
 		A20000000000000000000033 /* PreviewRenderCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewRenderCache.swift; sourceTree = "<group>"; };
 		A20000000000000000000034 /* RegexSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegexSearch.swift; sourceTree = "<group>"; };
@@ -510,6 +516,8 @@
 				A2000000000000000000001B /* MarkdownTableInsertion.swift */,
 				A2000000000000000000001C /* TableInsertionSheet.swift */,
 				A2000000000000000000001D /* EditorPreferencesView.swift */,
+				AA0136000000000000000002 /* ThemeLibraryView.swift */,
+				AA0136000000000000000004 /* ThemeLibrary.swift */,
 				EE1A63065A8F42CCB9832A6C /* SettingsArchive.swift */,
 				B6A63DEF62174C2D86B46880 /* SettingsArchiveView.swift */,
 				A2000000000000000000001E /* DocumentAnalysisStore.swift */,
@@ -531,6 +539,7 @@
 				A20000000000000000000031 /* PreviewTypography.swift */,
 				A200000000000000000000F7 /* PreviewThemePreset.swift */,
 				A200000000000000000000F8 /* EditorThemePalette.swift */,
+				AA0136000000000000000008 /* ThemeColorEditing.swift */,
 				A20000000000000000000032 /* CodeSyntaxHighlighter.swift */,
 				A200000000000000000000A6 /* CodeSyntaxLanguages.swift */,
 				A200000000000000000000A7 /* CodeSyntaxTokenizer.swift */,
@@ -956,6 +965,8 @@
 				A1000000000000000000001B /* MarkdownTableInsertion.swift in Sources */,
 				A1000000000000000000001C /* TableInsertionSheet.swift in Sources */,
 				A1000000000000000000001D /* EditorPreferencesView.swift in Sources */,
+				AA0136000000000000000001 /* ThemeLibraryView.swift in Sources */,
+				AA0136000000000000000003 /* ThemeLibrary.swift in Sources */,
 				4FD734D409534D90A932FCED /* SettingsArchive.swift in Sources */,
 				BB8495E1B72642CD92D9295D /* SettingsArchiveView.swift in Sources */,
 				A1000000000000000000001E /* DocumentAnalysisStore.swift in Sources */,
@@ -977,6 +988,7 @@
 				A10000000000000000000031 /* PreviewTypography.swift in Sources */,
 				A100000000000000000000F7 /* PreviewThemePreset.swift in Sources */,
 				A100000000000000000000F8 /* EditorThemePalette.swift in Sources */,
+				AA0136000000000000000007 /* ThemeColorEditing.swift in Sources */,
 				A10000000000000000000032 /* CodeSyntaxHighlighter.swift in Sources */,
 				A100000000000000000000A6 /* CodeSyntaxLanguages.swift in Sources */,
 				A100000000000000000000A7 /* CodeSyntaxTokenizer.swift in Sources */,

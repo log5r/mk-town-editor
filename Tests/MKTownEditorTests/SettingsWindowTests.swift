@@ -205,8 +205,9 @@ final class SettingsWindowTests: XCTestCase {
 
     func testSettingsAreSplitIntoTabsWithoutASaveButton() throws {
         let panes = EditorPreferencesView.Pane.allCases
-        XCTAssertEqual(panes.count, 8)
+        XCTAssertEqual(panes.count, 9)
         XCTAssertTrue(panes.contains(.statistics))
+        XCTAssertTrue(panes.contains(.themes))
         XCTAssertEqual(Set(panes.map(\.title)).count, panes.count)
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/MKTownEditor")
@@ -215,5 +216,13 @@ final class SettingsWindowTests: XCTestCase {
             XCTAssertFalse(text.contains("Button(\"設定を保存\")"), name)
             XCTAssertFalse(text.contains("TextField(\"キー（1文字）\""), name)
         }
+    }
+
+    func testSharedThemeFilenamesFitInAFileSystemComponent() {
+        let family = "👩‍👩‍👧‍👦"
+        let file = SharedThemeFile(data: Data(), title: String(repeating: family, count: 80))
+        XCTAssertEqual(file.filename, String(repeating: family, count: 8) + ".json")
+        XCTAssertEqual(SharedThemeFile(data: Data(), title: "../A:B").filename, "-A-B.json")
+        XCTAssertEqual(SharedThemeFile(data: Data(), title: "..").filename, "theme.json")
     }
 }

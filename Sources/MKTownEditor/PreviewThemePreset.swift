@@ -83,69 +83,25 @@ extension PreviewTheme {
     }
 }
 
-extension AppEditorSettings {
-    /// JSON拡張と設定に保存されたテーマ。配色だけを移行したときも、選択中のテーマを表示する。
-    var customPreviewThemes: [PreviewTheme] {
-        let installed = (extensionPackages ?? []).compactMap { $0.theme.map(PreviewTheme.extensionTheme) }
-        let selected: [PreviewTheme] = Self.themeSelections.compactMap { keyPath, _ in
-            guard case .extensionTheme(let theme) = self[keyPath: keyPath] else { return nil }
-            return .extensionTheme(theme)
-        }
-        var seen = Set<PreviewTheme>()
-        return (installed + selected).filter { seen.insert($0).inserted }
-    }
-
-    /// 配色の設定と、選んでいた拡張のテーマがなくなったときに戻す値。
-    /// プレビューの固定の配色は「システム」、ほかは未設定（それぞれの既定）に戻す。
-    private static var themeSelections: [(WritableKeyPath<AppEditorSettings, PreviewTheme?>, PreviewTheme?)] {
-        ThemeTarget.allCases.flatMap { target in
-            ThemeSlot.allCases.map { slot in
-                (target.keyPath(for: slot), target == .preview && slot == .fixed ? target.defaultTheme(for: slot) : nil)
-            }
-        }
-    }
-
-    /// 拡張を追加する。同じ `id` の拡張は置き換え、そのテーマを選んでいた配色は新しいテーマに移す。
-    /// `target` を指定すると、拡張のテーマをその配色に選ぶ。
-    mutating func installExtension(_ package: DeclarativeExtension,
-                                   selectingThemeFor target: WritableKeyPath<AppEditorSettings, PreviewTheme?>? = nil) {
-        if let previousTheme = extensionPackages?.first(where: { $0.id == package.id })?.theme {
-            for (keyPath, fallback) in Self.themeSelections
-            where self[keyPath: keyPath] == .extensionTheme(previousTheme) {
-                self[keyPath: keyPath] = package.theme.map(PreviewTheme.extensionTheme) ?? fallback
-            }
-        }
-        extensionPackages = (extensionPackages ?? []).filter { $0.id != package.id } + [package]
-        if let target, let theme = package.theme { self[keyPath: target] = .extensionTheme(theme) }
-    }
-
-    /// 拡張を削除する。そのテーマを選んでいた配色は既定に戻す。
-    mutating func removeExtension(_ id: String) {
-        for (keyPath, fallback) in Self.themeSelections {
-            if case .extensionTheme(let selected) = self[keyPath: keyPath],
-               extensionPackages?.contains(where: { $0.id == id && $0.theme == selected }) == true {
-                self[keyPath: keyPath] = fallback
-            }
-        }
-        extensionPackages?.removeAll { $0.id == id }
-    }
-}
-
 /// 配色の選択肢。設定の「配色」（エディタとプレビュー）と表示メニューの「エディタの配色」「プレビューの配色」で共有する。
 /// 基本の配色（`ThemeTarget.basicThemes`）、標準装備の配色、読み込んだカスタムテーマの順に区切って並べる。
 struct PreviewThemeOptions: View {
     let target: ThemeTarget
-    let customThemes: [PreviewTheme]
+    let settings: AppEditorSettings
 
     static let presetThemes = PreviewThemePreset.allCases.map(PreviewTheme.preset)
 
     var body: some View {
-        ForEach(target.basicThemes, id: \.self) { Text($0.title).tag($0) }
+        let options = settings.themeOptions(for: target)
+        let basicCount = target.basicThemes.count
+        let builtInCount = basicCount + Self.presetThemes.count
+        ForEach(options.prefix(basicCount)) { Text($0.title).tag($0.id) }
         Divider()
-        ForEach(Self.presetThemes, id: \.self) { Text($0.title).tag($0) }
-        if !customThemes.isEmpty {
+        ForEach(options[basicCount..<builtInCount]) { Text($0.title).tag($0.id) }
+        let custom = options.dropFirst(builtInCount)
+        if !custom.isEmpty {
             Divider()
-            ForEach(customThemes, id: \.self) { Text($0.title).tag($0) }
+            ForEach(custom) { Text($0.title).tag($0.id) }
         }
     }
 }

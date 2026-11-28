@@ -452,14 +452,14 @@ struct MarkdownCommands: Commands {
                 .disabled(previewUpdateActions?.isStale != true)
             // 外観に合わせて切り替えている場合は、現在の外観で使う配色を表示し、選ぶとその側を変える。
             Picker("エディタの配色", selection: Binding(
-                get: { settingsStore.editorTheme },
+                get: { settingsStore.themeChoice(for: .editor) },
                 set: { settingsStore.selectTheme($0, for: .editor) })) {
-                PreviewThemeOptions(target: .editor, customThemes: settingsStore.app.customPreviewThemes)
+                PreviewThemeOptions(target: .editor, settings: settingsStore.app)
             }
             Picker("プレビューの配色", selection: Binding(
-                get: { settingsStore.previewTheme },
+                get: { settingsStore.themeChoice(for: .preview) },
                 set: { settingsStore.selectTheme($0, for: .preview) })) {
-                PreviewThemeOptions(target: .preview, customThemes: settingsStore.app.customPreviewThemes)
+                PreviewThemeOptions(target: .preview, settings: settingsStore.app)
             }
         }
         CommandMenu("書き出し") {

@@ -22,6 +22,40 @@ struct DeclarativeExtension: Codable, Equatable, Identifiable {
             }
         }
 
+        struct EditorColors: Codable, Hashable, Sendable {
+            var background: String?
+            var body: String?
+            var heading: String?
+            var code: String?
+            var link: String?
+            var selection: String?
+            var selectedText: String?
+            var insertionPoint: String?
+            var lineNumber: String?
+            var marker: String?
+            var quoteMarker: String?
+            var listMarker: String?
+            var taskMarker: String?
+            var tableMarker: String?
+            var syntax: [String: String]?
+
+            func color(_ keyPath: KeyPath<Self, String?>) -> NSColor? {
+                self[keyPath: keyPath].flatMap(Theme.parse)
+            }
+
+            func syntaxColor(for token: CodeSyntaxToken) -> NSColor? {
+                syntax?[token.rawValue].flatMap(Theme.parse)
+            }
+
+            func validate() throws {
+                let values = [background, body, heading, code, link, selection, selectedText,
+                              insertionPoint, lineNumber, marker, quoteMarker, listMarker, taskMarker, tableMarker]
+                guard values.compactMap({ $0 }).allSatisfy({ Theme.parse($0) != nil }),
+                      (syntax ?? [:]).allSatisfy({ CodeSyntaxToken(rawValue: $0.key) != nil && Theme.parse($0.value) != nil })
+                else { throw ExtensionError.invalidTheme }
+            }
+        }
+
         var name: String
         var background: String
         var body: String
@@ -33,6 +67,10 @@ struct DeclarativeExtension: Codable, Equatable, Identifiable {
         var syntax: [String: String]? = nil
         /// 省略した色はエディタの背景色・文字色・リンク色などから決める。
         var editorHighlights: EditorHighlights? = nil
+        /// エディタでだけ使う色。省略すると共通の色から求める。
+        var editorColors: EditorColors? = nil
+        /// 配色を編集したときは、基準に届かない色も警告を表示したうえで保存できる。
+        var allowsLowContrast: Bool? = nil
 
         /// 本文とコードの文字に求めるコントラスト比（WCAG AA）。
         static let minimumContrast = 4.5
@@ -58,26 +96,26 @@ struct DeclarativeExtension: Codable, Equatable, Identifiable {
         @MainActor func validate() throws {
             guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   name.count <= 80 else { throw ExtensionError.invalidTheme }
+            func checkContrast(_ foreground: NSColor, _ background: NSColor) throws {
+                guard allowsLowContrast == true || PreviewTypography.contrastRatio(foreground, background) >= Self.minimumContrast else {
+                    throw ExtensionError.lowContrast
+                }
+            }
             let background = try Self.parse(background).unwrap(or: ExtensionError.invalidTheme)
             for value in [body, heading, code, link] {
                 let color = try Self.parse(value).unwrap(or: ExtensionError.invalidTheme)
-                guard PreviewTypography.contrastRatio(color, background) >= Self.minimumContrast else {
-                    throw ExtensionError.lowContrast
-                }
+                try checkContrast(color, background)
             }
             let codeBackground = try Self.parse(codeBackground).unwrap(or: ExtensionError.invalidTheme)
             let codeColor = try Self.parse(code).unwrap(or: ExtensionError.invalidTheme)
-            guard PreviewTypography.contrastRatio(codeColor, codeBackground) >= Self.minimumContrast else {
-                throw ExtensionError.lowContrast
-            }
+            try checkContrast(codeColor, codeBackground)
             for (name, value) in syntax ?? [:] {
                 guard CodeSyntaxToken(rawValue: name) != nil,
                       let color = Self.parse(value) else { throw ExtensionError.invalidTheme }
-                guard PreviewTypography.contrastRatio(color, codeBackground) >= Self.minimumContrast else {
-                    throw ExtensionError.lowContrast
-                }
+                try checkContrast(color, codeBackground)
             }
             try editorHighlights?.validate()
+            try editorColors?.validate()
         }
     }
 
@@ -106,6 +144,14 @@ struct DeclarativeExtension: Codable, Equatable, Identifiable {
     var name: String
     var theme: Theme?
     var snippets: [Snippet]
+
+    init(schemaVersion: Int = 1, id: String, name: String, theme: Theme? = nil, snippets: [Snippet] = []) {
+        self.schemaVersion = schemaVersion
+        self.id = id
+        self.name = name
+        self.theme = theme
+        self.snippets = snippets
+    }
 
     enum CodingKeys: CodingKey { case schemaVersion, id, name, theme, snippets }
 
