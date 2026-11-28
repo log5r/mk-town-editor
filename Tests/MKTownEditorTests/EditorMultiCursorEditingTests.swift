@@ -162,6 +162,27 @@ final class EditorMultiCursorEditingTests: XCTestCase {
         XCTAssertEqual(view.editorSelectedRanges, carets(9, 13))
     }
 
+    func testArrowMovementRestoresEachCaretsColumnAfterShortRows() {
+        let (view, window) = makeEditor("abcdef\nx\nabcdef\nabcdef\ny\nabcdef")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(4, 18))
+
+        view.moveDown(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(8, 24))
+        view.moveDown(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(13, 27))
+        view.moveUp(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(8, 24))
+        view.moveUp(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(4, 18))
+
+        view.moveDown(nil)
+        view.moveLeft(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(7, 23))
+        view.moveDown(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(9, 25))
+    }
+
     func testPasteReplacesSelectedTextAndInsertsAtCaretsWithOneUndo() throws {
         let source = "one\r\nmid\ntwo\r\n"
         var document = try MarkdownDocument(data: Data(source.utf8))

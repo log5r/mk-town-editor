@@ -1137,6 +1137,7 @@ final class EditorTextView: NSTextView {
     fileprivate private(set) var selectionsWithCarets: [NSRange]?
     private var upstreamCarets: Set<Int> = []
     private var verticalCursorX: CGFloat?
+    private var verticalMovementColumns: [Int: CGFloat] = [:]
 
     private enum SelectionDragMode { case adding, rectangle }
     private struct SelectionDrag {
@@ -1299,6 +1300,8 @@ final class EditorTextView: NSTextView {
     @objc private func sourceStorageDidChange(_ notification: Notification) {
         guard let storage = notification.object as? NSTextStorage,
               storage.editedMask.contains(.editedCharacters) else { return }
+        verticalCursorX = nil
+        verticalMovementColumns.removeAll()
         (textContainer as? EditorTextContainer)?.invalidateLineIndentation()
         let expected = pendingCharacterEdit
         pendingCharacterEdit = nil
@@ -1697,7 +1700,10 @@ final class EditorTextView: NSTextView {
         let oldCarets = selectionsWithCarets
         selectionsWithCarets = nil
         upstreamCarets.removeAll()
-        if ranges != oldNative || oldCarets != nil || affinity != selectionAffinity { verticalCursorX = nil }
+        if ranges != oldNative || oldCarets != nil || affinity != selectionAffinity {
+            verticalCursorX = nil
+            verticalMovementColumns.removeAll()
+        }
         if ranges != oldNative { firstPeriodSpace = nil }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         if oldCarets != nil { needsDisplay = true }
@@ -1713,6 +1719,7 @@ final class EditorTextView: NSTextView {
         let primaryAffinity: NSSelectionAffinity = first.length == 0 && upstream.contains(first.location)
             ? .upstream : affinity
         verticalCursorX = nil
+        verticalMovementColumns.removeAll()
         firstPeriodSpace = nil
         if selections.count > 1, selections.contains(where: { $0.length == 0 }) {
             selectionsWithCarets = selections
@@ -2068,16 +2075,25 @@ final class EditorTextView: NSTextView {
     private func moveMultipleSelectionsVertically(direction: Int) -> Bool {
         let ranges = editorSelectedRanges
         guard !hasMarkedText(), ranges.count > 1 else { return false }
-        let targets = ranges.map { range in
+        var targets: [SelectionInsertion] = []
+        var columns: [Int: CGFloat] = [:]
+        var visited: Set<Int> = []
+        for range in ranges {
             let edge = direction < 0 ? range.location : NSMaxRange(range)
             let affinity = caretAffinity(at: edge)
-            if let caret = caretRect(at: edge, affinity: affinity),
-               let target = verticalCursorTarget(from: caret, x: caret.minX, direction: direction) {
-                return target
+            let caret = caretRect(at: edge, affinity: affinity)
+            let x = verticalMovementColumns[edge] ?? caret?.minX
+            var target = SelectionInsertion(location: edge, affinity: affinity)
+            if let caret, let x, let next = verticalCursorTarget(from: caret, x: x, direction: direction) {
+                target = next
             }
-            return SelectionInsertion(location: edge, affinity: affinity)
+            // When two carets land together, retain the earlier selection's column and affinity.
+            guard visited.insert(target.location).inserted else { continue }
+            targets.append(target)
+            columns[target.location] = x
         }
         applyEditorSelections(targets.map(\.range), upstream: upstreamPositions(in: targets))
+        if targets.count > 1 { verticalMovementColumns = columns }
         scrollRangeToVisible(selectedRange())
         return true
     }
