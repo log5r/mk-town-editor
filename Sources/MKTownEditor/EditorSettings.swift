@@ -641,6 +641,7 @@ struct AppEditorSettings: Codable, Equatable {
     var previewLightTheme: PreviewTheme?
     /// 外観に合わせて切り替えるときの、ダーク外観のプレビューの配色。
     var previewDarkTheme: PreviewTheme?
+    var themeLibrarySettings: ThemeLibrarySettings?
     var extensionPackages: [DeclarativeExtension]?
     var previewBodyWidth: Int?
     var showsInvisibleCharacters: Bool?
@@ -704,14 +705,14 @@ enum InterfaceAppearance: Sendable {
 }
 
 /// 配色を保存する項目。外観に合わせないときの固定の配色と、合わせるときのライト用・ダーク用がある。
-enum ThemeSlot: CaseIterable, Sendable {
+enum ThemeSlot: String, CaseIterable, Sendable {
     case fixed
     case light
     case dark
 }
 
 /// 配色を選ぶ対象（編集画面かプレビュー）。保存先の項目と既定の配色、選択肢をまとめる。
-enum ThemeTarget: CaseIterable, Sendable {
+enum ThemeTarget: String, CaseIterable, Sendable {
     case editor
     case preview
 
@@ -782,7 +783,8 @@ extension AppEditorSettings {
 
     /// 項目に保存した配色。未設定なら既定の配色を返す。
     func theme(for target: ThemeTarget, slot: ThemeSlot) -> PreviewTheme {
-        target.normalized(self[keyPath: target.keyPath(for: slot)] ?? target.defaultTheme(for: slot))
+        let choice = storedTheme(for: target, slot: slot)
+        return builtInThemeOverride(for: choice).map(PreviewTheme.extensionTheme) ?? choice
     }
 
     /// 設定と外観から決まる、対象で使う配色。
@@ -792,7 +794,7 @@ extension AppEditorSettings {
 
     /// `appearance` のときに使う項目に `theme` を保存する。外観に合わせるなら現在の外観の側、合わせないなら固定の配色を変える。
     mutating func selectTheme(_ theme: PreviewTheme, for target: ThemeTarget, appearance: InterfaceAppearance) {
-        self[keyPath: target.keyPath(for: themeSlot(for: target, appearance: appearance))] = theme
+        setThemeChoice(theme, for: target, slot: themeSlot(for: target, appearance: appearance))
     }
 }
 
@@ -1010,6 +1012,15 @@ final class EditorSettingsStore: ObservableObject {
     /// メニューなどで選んだ配色を保存する。外観に合わせて切り替えるなら、現在の外観の側を変える。
     func selectTheme(_ theme: PreviewTheme, for target: ThemeTarget) {
         values.app.selectTheme(theme, for: target, appearance: appearance)
+        save()
+    }
+
+    func themeChoice(for target: ThemeTarget) -> ThemeLibraryID {
+        app.themeChoice(for: target, slot: app.themeSlot(for: target, appearance: appearance))
+    }
+
+    func selectTheme(_ id: ThemeLibraryID, for target: ThemeTarget) {
+        values.app.selectTheme(id, for: target, appearance: appearance)
         save()
     }
 

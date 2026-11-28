@@ -144,10 +144,12 @@ private extension SettingsArchive {
             guard Set(extensions.map(\.id)).count == extensions.count,
                   Set(snapshot.encodingCandidates).count == snapshot.encodingCandidates.count,
                   Set((app.terminologyEntries ?? []).map(\.id)).count == (app.terminologyEntries ?? []).count,
+                  app.themeLibrarySettings?.hasValidIdentifiers != false,
                   MarkdownExportPresetStore.validCustomPresets(snapshot.exportPresets) else {
                 throw ArchiveError.invalidFile
             }
             for item in extensions { try item.validate() }
+            try app.themeLibrarySettings?.validateDefinitions()
             let shorthandIdentifiers = (app.snippets ?? []).map(\.id) + extensions.flatMap { $0.snippets.map(\.id) }
             guard Set(shorthandIdentifiers).count == shorthandIdentifiers.count else { throw ArchiveError.invalidFile }
             if let overrides = app.shortcutOverrides {
@@ -335,6 +337,7 @@ private extension SettingsArchive.Category {
                       summarize: optional { $0.title }, read: readTheme),
                 Field("previewDarkTheme", \.app.previewDarkTheme, "プレビューのダーク配色",
                       summarize: optional { $0.title }, read: readTheme),
+                Field("themeLibrary", \.app.themeLibrarySettings, "保存した配色と変更"),
             ]
         case .snippets:
             [Field("snippets", \.app.snippets, "スニペット",

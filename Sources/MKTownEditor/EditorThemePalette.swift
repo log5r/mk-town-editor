@@ -53,38 +53,52 @@ struct EditorThemePalette: Equatable {
     /// `colors` の色で配色を作る。`colors` は配色の同一性の判定にも使う。
     @MainActor
     private init?(colors: PreviewTheme) {
-        guard let background = colors.background, let body = colors.bodyColor,
+        guard let background = colors.editorBackground, let body = colors.bodyColor,
               let headingColor = colors.headingColor, let linkColor = colors.linkColor,
               let codeColor = colors.codeColor else { return nil }
         func readable(_ color: NSColor) -> NSColor { Self.readable(color, on: background) }
+        let custom = colors.definition?.editorColors
+        let usesExactColors = colors.definition?.allowsLowContrast == true
+        func foreground(_ keyPath: KeyPath<DeclarativeExtension.Theme.EditorColors, String?>,
+                        fallback: @autoclosure () -> NSColor) -> NSColor {
+            guard let color = custom?.color(keyPath) else { return readable(fallback()) }
+            return usesExactColors ? color : readable(color)
+        }
         let syntax = Dictionary(uniqueKeysWithValues: CodeSyntaxToken.allCases.map { token in
             (token, CodeSyntaxPalette.color(for: token, theme: colors))
         })
         theme = colors
         self.background = background
-        let text = readable(body)
+        let text = foreground(\.body, fallback: body)
         self.text = text
         // 見出しの色が本文と同じテーマ（GitHub風、Tomorrow、Tomorrow Night）は、見出しをリンク色で区別する。
-        let heading = readable(Self.distinct(headingColor, from: body) ?? linkColor)
+        let heading = foreground(\.heading, fallback: Self.distinct(headingColor, from: body) ?? linkColor)
         self.heading = heading
-        let link = readable(linkColor)
+        let link = foreground(\.link, fallback: linkColor)
         self.link = link
         // コードの色が本文と同じテーマは、文字列の字句の色でコードを区別する。
-        code = readable(Self.distinct(codeColor, from: body) ?? syntax[.string].flatMap { $0 } ?? codeColor)
+        code = foreground(\.code, fallback: Self.distinct(codeColor, from: body) ?? syntax[.string].flatMap { $0 } ?? codeColor)
         // 記号は控えめに見せるため、コメントの色を使う。字句の色がないテーマは本文の色にする。
-        let comment = readable(syntax[.comment].flatMap { $0 } ?? body)
-        marker = comment
-        lineNumber = comment
-        quoteMarker = readable(syntax[.attribute].flatMap { $0 } ?? comment)
-        listMarker = readable(syntax[.keyword].flatMap { $0 } ?? comment)
-        taskMarker = readable(syntax[.inserted].flatMap { $0 } ?? comment)
-        tableMarker = readable(syntax[.type].flatMap { $0 } ?? comment)
+        let comment = syntax[.comment].flatMap { $0 } ?? body
+        marker = foreground(\.marker, fallback: comment)
+        lineNumber = foreground(\.lineNumber, fallback: comment)
+        quoteMarker = foreground(\.quoteMarker, fallback: syntax[.attribute].flatMap { $0 } ?? comment)
+        listMarker = foreground(\.listMarker, fallback: syntax[.keyword].flatMap { $0 } ?? comment)
+        taskMarker = foreground(\.taskMarker, fallback: syntax[.inserted].flatMap { $0 } ?? comment)
+        tableMarker = foreground(\.tableMarker, fallback: syntax[.type].flatMap { $0 } ?? comment)
         // プレビューと同じく、テーマが定めていない字句はコードの色にする。
-        tokens = syntax.mapValues { readable($0 ?? codeColor) }
-        let selection = Self.blend(linkColor, over: background, fraction: Self.selectionTint)
+        tokens = Dictionary(uniqueKeysWithValues: syntax.map { token, preview in
+            let explicit = custom?.syntaxColor(for: token)
+            let color = explicit ?? preview ?? codeColor
+            return (token, usesExactColors && explicit != nil ? color : readable(color))
+        })
+        let selection = custom?.color(\.selection)
+            ?? Self.blend(custom?.color(\.link) ?? linkColor, over: background, fraction: Self.selectionTint)
         self.selection = selection
         // 本文の色は背景に対して検査済みでも、リンク色を混ぜた選択範囲の背景では足りない場合がある。
-        selectedText = Self.readable(text, on: selection)
+        let selectionText = custom?.color(\.selectedText)
+        selectedText = usesExactColors && selectionText != nil
+            ? selectionText ?? text : Self.readable(selectionText ?? text, on: selection)
         let highlights = colors.definition?.editorHighlights
         let foregrounds = [text, heading, code, link, marker, quoteMarker, listMarker, taskMarker, tableMarker]
             + Array(tokens.values)
@@ -92,12 +106,13 @@ struct EditorThemePalette: Equatable {
             ?? Self.highlightFill(text, over: background, fraction: 0.13, foregrounds: foregrounds)
         matchingBracketBackground = highlights?.color(\.matchingBracketBackground)
             ?? Self.highlightFill(heading, over: background, fraction: 0.18, foregrounds: foregrounds)
-        matchingBracketOutline = Self.readable(highlights?.color(\.matchingBracketOutline) ?? link,
-                                              on: matchingBracketBackground)
+        let bracketOutline = highlights?.color(\.matchingBracketOutline)
+        matchingBracketOutline = usesExactColors && bracketOutline != nil
+            ? bracketOutline ?? link : Self.readable(bracketOutline ?? link, on: matchingBracketBackground)
         selectedWordHighlight = highlights?.color(\.selectedWord)
             ?? Self.highlightFill(link, over: background, fraction: 0.24, foregrounds: foregrounds)
-        insertionPoint = text
-        appearanceName = colors.colorScheme == .dark ? .darkAqua : .aqua
+        insertionPoint = foreground(\.insertionPoint, fallback: text)
+        appearanceName = colors.editorColorScheme == .dark ? .darkAqua : .aqua
     }
 
     func color(for role: MarkdownSyntaxSpan.Role) -> NSColor {
@@ -204,8 +219,8 @@ struct EditorThemeSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.colorScheme, theme.editorColors.colorScheme ?? colorScheme)
-            .background(theme.editorColors.background.map { Color(nsColor: $0) } ?? Color.clear)
+            .environment(\.colorScheme, theme.editorColorScheme ?? colorScheme)
+            .background(theme.editorBackground.map { Color(nsColor: $0) } ?? Color.clear)
     }
 }
 
@@ -213,4 +228,14 @@ extension PreviewTheme {
     /// 編集画面で使う配色。編集画面には「システム」がないため、以前の版で保存した「システム」は
     /// 当時と同じ見た目の「紺色」として扱う。
     var editorColors: PreviewTheme { self == .system ? .navy : self }
+
+    var editorBackground: NSColor? {
+        editorColors.definition?.editorColors?.color(\.background) ?? editorColors.background
+    }
+
+    var editorColorScheme: ColorScheme? {
+        guard let color = editorBackground?.usingColorSpace(.sRGB) else { return nil }
+        let luminance = 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent
+        return luminance < 0.5 ? .dark : .light
+    }
 }

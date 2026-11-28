@@ -4,6 +4,7 @@ import SwiftUI
 struct EditorPreferencesView: View {
     @ObservedObject var settingsStore: EditorSettingsStore
     @State private var extensionError: String?
+    @State private var themeLibraryTarget: ThemeTarget = .editor
     /// エディタのフォントの候補。エディタの設定を開いたときと、フォントの追加・削除の通知で読み直す。
     @State private var installedFontFamilies: [EditorFontFamily] = []
     @AppStorage("graphvizRendererPath") private var graphvizPath = ""
@@ -12,13 +13,14 @@ struct EditorPreferencesView: View {
     /// The Settings window follows the macOS convention: a toolbar tab per area and controls
     /// that take effect as soon as they change, with no Save button (#52).
     enum Pane: String, CaseIterable {
-        case general, editor, preview, proofing, statistics, snippets, extensions, keyboard
+        case general, editor, preview, themes, proofing, statistics, snippets, extensions, keyboard
 
         var title: String {
             switch self {
             case .general: String(localized: "一般")
             case .editor: String(localized: "エディタ")
             case .preview: String(localized: "プレビュー")
+            case .themes: String(localized: "配色")
             case .proofing: String(localized: "校正")
             case .statistics: String(localized: "統計")
             case .snippets: String(localized: "スニペット")
@@ -32,6 +34,7 @@ struct EditorPreferencesView: View {
             case .general: "gearshape"
             case .editor: "square.and.pencil"
             case .preview: "eye"
+            case .themes: "paintpalette"
             case .proofing: "textformat.abc.dottedunderline"
             case .statistics: "chart.bar"
             case .snippets: "text.insert"
@@ -69,6 +72,7 @@ struct EditorPreferencesView: View {
         case .general: generalPane
         case .editor: editorPane
         case .preview: previewPane
+        case .themes: ThemeLibraryView(settingsStore: settingsStore, target: $themeLibraryTarget)
         case .proofing: proofingPane
         case .statistics: statisticsPane
         case .snippets: snippetsPane
@@ -158,7 +162,7 @@ struct EditorPreferencesView: View {
             }
             Section("表示") {
                 themeControls(for: .editor)
-                Text("既定は紺色です。外観に合わせて切り替えると、macOSのライトとダークの外観でそれぞれ選んだ配色を使います。ほかのテーマはプレビューと共通で、追加したテーマは「拡張」で削除できます。")
+                Text("既定の配色は紺色です。")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("行番号を表示", isOn: binding(\.showsLineNumbers, default: true))
                 Toggle("行を折り返す", isOn: binding(\.wrapsLines))
@@ -216,7 +220,7 @@ struct EditorPreferencesView: View {
         Form {
             Section("表示") {
                 themeControls(for: .preview)
-                Text("「システム」は切り替えをオフにしていても、macOSの外観に合わせて明るさが変わります。外観に合わせて切り替えると、ライトとダークの外観でそれぞれ選んだ配色を使います。JSONファイルで配色を追加でき、追加したテーマは「拡張」で削除できます。")
+                Text("「システム」の明るさはmacOSの外観に合わせて変わります。")
                     .font(.caption).foregroundStyle(.secondary)
                 Stepper(value: binding(\.previewBodyWidth, default: 900), in: 560...1200, step: 40) {
                     Text("本文の最大幅: \(settingsStore.app.previewBodyWidth ?? 900) pt")
@@ -487,25 +491,29 @@ struct EditorPreferencesView: View {
         Toggle("macOSの外観に合わせて配色を切り替える", isOn: binding(target.followsAppearanceKeyPath, default: false))
         if settingsStore.app.followsAppearance(for: target) {
             Picker("ライト外観の配色", selection: themeBinding(for: target, slot: .light)) {
-                PreviewThemeOptions(target: target, customThemes: settingsStore.app.customPreviewThemes)
+                PreviewThemeOptions(target: target, settings: settingsStore.app)
             }
             Picker("ダーク外観の配色", selection: themeBinding(for: target, slot: .dark)) {
-                PreviewThemeOptions(target: target, customThemes: settingsStore.app.customPreviewThemes)
+                PreviewThemeOptions(target: target, settings: settingsStore.app)
             }
         } else {
             Picker("配色", selection: themeBinding(for: target, slot: .fixed)) {
-                PreviewThemeOptions(target: target, customThemes: settingsStore.app.customPreviewThemes)
+                PreviewThemeOptions(target: target, settings: settingsStore.app)
             }
         }
         Button("カスタムテーマを読み込む…") { importExtension(selectingThemeFor: target) }
+        Button("配色を編集…") {
+            themeLibraryTarget = target
+            selectedPane = .themes
+        }
     }
 
-    private func themeBinding(for target: ThemeTarget, slot: ThemeSlot) -> Binding<PreviewTheme> {
+    private func themeBinding(for target: ThemeTarget, slot: ThemeSlot) -> Binding<ThemeLibraryID> {
         Binding(
-            get: { settingsStore.app.theme(for: target, slot: slot) },
-            set: { theme in
+            get: { settingsStore.app.themeChoice(for: target, slot: slot) },
+            set: { id in
                 var settings = settingsStore.app
-                settings[keyPath: target.keyPath(for: slot)] = theme
+                settings.selectTheme(id, for: target, slot: slot)
                 settingsStore.setAppSettings(settings)
             }
         )
@@ -526,8 +534,12 @@ struct EditorPreferencesView: View {
     private func loadExtension(from url: URL, selectingThemeFor target: ThemeTarget? = nil) {
         do {
             var settings = settingsStore.app
-            let keyPath = target.map { $0.keyPath(for: settings.themeSlot(for: $0, appearance: settingsStore.appearance)) }
-            try settings.installExtension(DeclarativeExtension.load(from: url), selectingThemeFor: keyPath)
+            let package = try DeclarativeExtension.load(from: url)
+            if let target, package.theme != nil {
+                try settings.importTheme(package, selecting: target, appearance: settingsStore.appearance)
+            } else {
+                settings.installExtension(package)
+            }
             settingsStore.setAppSettings(settings)
         } catch { extensionError = error.localizedDescription }
     }
