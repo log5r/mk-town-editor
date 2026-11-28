@@ -1511,7 +1511,8 @@ struct EditorWorkspace: View {
         .onChange(of: editorModel.hasActiveEditor) { _, _ in
             if let pendingCollaborativeText { applyCollaborativeText(pendingCollaborativeText) }
         }
-        .onReceive(editorModel.viewportState.$viewport.dropFirst()) { _ in schedulePositionSave() }
+        .onReceive(editorModel.viewportState.$viewport.map { _ in editorModel.scrollOrigin }
+            .removeDuplicates().dropFirst()) { _ in schedulePositionSave() }
     }
 
     private var documentChangesView: some View {
@@ -2912,7 +2913,8 @@ struct EditorWorkspace: View {
     }
 
     private var sourceEditor: some View {
-        HStack(spacing: 0) {
+        let showsMinimap = settingsStore.app.showsMinimap ?? false
+        return HStack(spacing: 0) {
             MarkdownTextEditor(text: editableDocument.text, model: editorModel, document: editableDocument,
                                textStyle: settingsStore.textStyle(for: fileURL),
                                layoutOptions: settingsStore.layoutOptions(for: fileURL),
@@ -2929,13 +2931,14 @@ struct EditorWorkspace: View {
                                highlights: settingsStore.app.highlightOptions,
                                isEditable: canEditDocument,
                                onImageDrop: dropImage, onImagePaste: pasteImage,
+                               reportsMinimapSourceLocations: showsMinimap,
                                onVisibleSourceChange: synchronizePreview(to:),
                                documentContext: documentContext,
                                loadsExternalLinkPreviews: settingsStore.app.loadsExternalLinkPreviews ?? false,
                                usesInlineLivePresentation: settingsStore.app.usesInlineLivePresentation ?? false,
                                usesTypewriterMode: settingsStore.app.usesTypewriterMode ?? false,
                                theme: settingsStore.editorTheme)
-            if settingsStore.app.showsMinimap ?? false {
+            if showsMinimap {
                 Divider()
                 MarkdownMinimapView(source: document.text, viewportState: editorModel.viewportState) { location in
                     editorModel.selectAndReveal(NSRange(location: location, length: 0))

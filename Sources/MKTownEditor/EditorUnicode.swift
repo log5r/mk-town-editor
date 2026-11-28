@@ -43,6 +43,11 @@ enum EditorUnicode {
         }
     }
 
+    static func occupiesTwoColumns(_ scalar: Unicode.Scalar) -> Bool {
+        let width = u_getIntPropertyValue(Int32(scalar.value), UCHAR_EAST_ASIAN_WIDTH)
+        return width == Int32(U_EA_WIDE.rawValue) || width == Int32(U_EA_FULLWIDTH.rawValue)
+    }
+
     static func parseCodePoint(_ input: String) -> ScalarInfo? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let digits = trimmed.hasPrefix("U+") || trimmed.hasPrefix("u+") ? trimmed.dropFirst(2) : trimmed[...]

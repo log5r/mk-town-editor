@@ -128,6 +128,32 @@ final class SettingsArchiveTests: XCTestCase {
         XCTAssertEqual(destination.proofing, source.proofing)
     }
 
+    func testEditorDisplayPreferencesRoundTripAndArePreservedByOlderArchives() throws {
+        let source = makeStore(try isolatedDefaults())
+        let destination = makeStore(try isolatedDefaults())
+        var settings = source.app
+        settings.showsPageGuide = true
+        settings.pageGuideColumn = 100
+        settings.indentsWrappedLines = true
+        settings.wrappedLineIndent = 2
+        settings.scrollsPastEnd = true
+        settings.scrollPastEndPercentage = 90
+        source.setAppSettings(settings)
+
+        let archive = try SettingsArchive(data: source.exportSettings(categories: [.editor]))
+        let differences = try XCTUnwrap(archive.differences(from: destination.settingsArchiveSnapshot)[.editor])
+        XCTAssertEqual(differences.count, 6)
+        try destination.importSettings(archive, categories: [.editor])
+        XCTAssertEqual(destination.layoutOptions(), source.layoutOptions())
+
+        let olderArchive = try SettingsArchive(data: Data("""
+            {"format":"MKTownEditor-settings","categories":{"editor":{"fontSize":19}}}
+            """.utf8))
+        try destination.importSettings(olderArchive, categories: [.editor])
+        XCTAssertEqual(destination.app.fontSize, 19)
+        XCTAssertEqual(destination.layoutOptions(), source.layoutOptions())
+    }
+
     func testUnknownKeysAndEnumValuesKeepLocalSettings() throws {
         let defaults = try isolatedDefaults()
         let store = makeStore(defaults)
@@ -170,6 +196,9 @@ final class SettingsArchiveTests: XCTestCase {
         let invalidSections = [
             #""editor":{"fontSize":"large"}"#,
             #""editor":{"fontSize":1e300}"#,
+            #""editor":{"pageGuideColumn":0}"#,
+            #""editor":{"wrappedLineIndent":17}"#,
+            #""editor":{"scrollPastEndPercentage":101}"#,
             #""editor":{"highlights":{"selectedWord":"on"}}"#,
             #""editor":{"highlights":{"wordDelay":10}}"#,
             #""editor":{"proofing":{"language":"english","usesSmartQuotes":"on"}}"#,

@@ -473,22 +473,39 @@ struct EditorTextStyle: Equatable {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = CGFloat(lineSpacing)
         paragraph.tabStops = []
-        paragraph.defaultTabInterval = (" " as NSString).size(withAttributes: [.font: font]).width * CGFloat(tabWidth)
+        let spaceWidth = (" " as NSString).size(withAttributes: [.font: font]).width
+        paragraph.defaultTabInterval = spaceWidth * CGFloat(tabWidth)
         textView.defaultParagraphStyle = paragraph
         var typing = textView.typingAttributes
         typing[.paragraphStyle] = paragraph
         textView.typingAttributes = typing
+        editor?.configureWrappedLineIndentMetrics(spaceWidth: spaceWidth, tabWidth: tabWidth)
     }
 }
 
 struct EditorLayoutOptions: Equatable {
+    static let defaultPageGuideColumn = 80
+    static let defaultWrappedLineIndent = 0
+    static let defaultScrollPastEndPercentage = 50
+    static let pageGuideColumnRange = 1...500
+    static let wrappedLineIndentRange = 0...16
+    static let scrollPastEndPercentageRange = 1...100
+
     var wrapsLines = true
     var showsLineNumbers = true
     var listIndentWidth = 2
     var codeIndentWidth = 4
+    var showsPageGuide = false
+    var pageGuideColumn = EditorLayoutOptions.defaultPageGuideColumn
+    var indentsWrappedLines = false
+    var wrappedLineIndent = EditorLayoutOptions.defaultWrappedLineIndent
+    var scrollsPastEnd = false
+    var scrollPastEndPercentage = EditorLayoutOptions.defaultScrollPastEndPercentage
 
     @MainActor
     func apply(to textView: NSTextView, in scrollView: NSScrollView) {
+        (textView as? EditorTextView)?.configureWrappedLineIndent(active: wrapsLines && indentsWrappedLines,
+            extraColumns: wrappedLineIndent)
         scrollView.rulersVisible = showsLineNumbers
         scrollView.hasHorizontalScroller = !wrapsLines
         textView.isHorizontallyResizable = !wrapsLines
@@ -510,14 +527,18 @@ struct EditorLayoutOptions: Equatable {
         // AppKit can overlay the ruler on the clip view and reserve its width as an inset.
         let insets = scrollView.contentView.contentInsets
         let viewportWidth = max(0, scrollView.contentSize.width - insets.left - insets.right)
+        let editor = textView as? EditorTextView
+        let guideX = wrapsLines ? nil : editor?.pageGuideX
+        let guideWidth = guideX.map { ceil($0 + textView.textContainerInset.width) } ?? 0
+        editor?.minimumPageGuideWidth = guideWidth
         let requiredWidth: CGFloat
         if wrapsLines {
             requiredWidth = viewportWidth
         } else if let layoutManager = textView.layoutManager,
                   let container = textView.textContainer {
             layoutManager.ensureLayout(for: container)
-            requiredWidth = max(viewportWidth, ceil(layoutManager.usedRect(for: container).maxX
-                                                    + textView.textContainerInset.width * 2))
+            let textWidth = layoutManager.usedRect(for: container).maxX + textView.textContainerInset.width * 2
+            requiredWidth = max(viewportWidth, ceil(textWidth), guideWidth)
         } else {
             requiredWidth = viewportWidth
         }
@@ -619,6 +640,12 @@ struct AppEditorSettings: Codable, Equatable {
     var showsMinimap: Bool?
     var usesInlineLivePresentation: Bool?
     var usesTypewriterMode: Bool?
+    var showsPageGuide: Bool?
+    var pageGuideColumn: Int?
+    var indentsWrappedLines: Bool?
+    var wrappedLineIndent: Int?
+    var scrollsPastEnd: Bool?
+    var scrollPastEndPercentage: Int?
     var highlights: EditorHighlightSettings?
     var terminologyEntries: [TerminologyEntry]?
     var terminologyOptions: TerminologyOptions?
@@ -653,6 +680,15 @@ struct AppEditorSettings: Codable, Equatable {
     var asksAboutMixedNewlines: Bool?
 
     var effectiveDocumentOpeningMode: DocumentOpeningMode { documentOpeningMode ?? .default }
+
+    mutating func constrainLayoutSettings() {
+        func clamp(_ value: Int?, to range: ClosedRange<Int>) -> Int? {
+            value.map { min(range.upperBound, max(range.lowerBound, $0)) }
+        }
+        pageGuideColumn = clamp(pageGuideColumn, to: EditorLayoutOptions.pageGuideColumnRange)
+        wrappedLineIndent = clamp(wrappedLineIndent, to: EditorLayoutOptions.wrappedLineIndentRange)
+        scrollPastEndPercentage = clamp(scrollPastEndPercentage, to: EditorLayoutOptions.scrollPastEndPercentageRange)
+    }
 
     var textTransformationOptions: EditorTextTransformationOptions {
         get { textTransformation ?? EditorTextTransformationOptions() }
@@ -965,6 +1001,7 @@ final class EditorSettingsStore: ObservableObject {
         var stored = storedData.flatMap { try? JSONDecoder().decode(StoredEditorSettings.self, from: $0) }
             ?? StoredEditorSettings()
         stored.app.restoreNavyEditorThemes()
+        stored.app.constrainLayoutSettings()
         let documentData = defaults.data(forKey: Self.documentStorageKey)
         if let documentData,
            let decoded = try? JSONDecoder().decode([String: DocumentDisplayState].self, from: documentData) {
@@ -1082,7 +1119,9 @@ final class EditorSettingsStore: ObservableObject {
     }
 
     func setAppSettings(_ settings: AppEditorSettings) {
-        values.app = settings
+        var validated = settings
+        validated.constrainLayoutSettings()
+        values.app = validated
         save()
     }
 
@@ -1220,7 +1259,13 @@ final class EditorSettingsStore: ObservableObject {
                     ?? values.app.listIndentWidth ?? 2)),
             codeIndentWidth: min(8, max(2,
                 documentURL.flatMap { nearestFolderValue(for: $0, \.codeIndentWidth) }
-                    ?? values.app.codeIndentWidth ?? 4))
+                    ?? values.app.codeIndentWidth ?? 4)),
+            showsPageGuide: values.app.showsPageGuide ?? false,
+            pageGuideColumn: values.app.pageGuideColumn ?? EditorLayoutOptions.defaultPageGuideColumn,
+            indentsWrappedLines: values.app.indentsWrappedLines ?? false,
+            wrappedLineIndent: values.app.wrappedLineIndent ?? EditorLayoutOptions.defaultWrappedLineIndent,
+            scrollsPastEnd: values.app.scrollsPastEnd ?? false,
+            scrollPastEndPercentage: values.app.scrollPastEndPercentage ?? EditorLayoutOptions.defaultScrollPastEndPercentage
         )
     }
 

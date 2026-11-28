@@ -22,6 +22,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
     var isEditable = true
     var onImageDrop: ((URL, Int) -> Void)?
     var onImagePaste: ((Data) -> Void)?
+    var reportsMinimapSourceLocations = false
     var onVisibleSourceChange: ((Int) -> Void)?
     var documentContext = DocumentContext(fileURL: nil)
     var loadsExternalLinkPreviews = false
@@ -38,6 +39,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
         model.beginViewUpdate()
         defer { model.endViewUpdate() }
         let scrollView = EditorScrollView()
+        scrollView.contentView = EditorClipView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = !layoutOptions.wrapsLines
         scrollView.autohidesScrollers = true
@@ -69,11 +71,14 @@ struct MarkdownTextEditor: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isVerticallyResizable = true
         scrollView.documentView = textView
+        textView.pageGuideColumn = layoutOptions.showsPageGuide ? layoutOptions.pageGuideColumn : nil
         layoutOptions.apply(to: textView, in: scrollView)
+        scrollView.applyScrollPastEnd(layoutOptions)
         scrollView.onLayout = { [weak textView, weak scrollView, weak coordinator = context.coordinator] in
             guard let textView, let scrollView, let coordinator,
                   let options = coordinator.appliedLayoutOptions else { return }
             options.synchronizeWidth(of: textView, in: scrollView)
+            coordinator.scheduleVisibleSourceChange()
         }
         context.coordinator.appliedLayoutOptions = layoutOptions
         model.listIndentWidth = layoutOptions.listIndentWidth
@@ -123,6 +128,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
         context.coordinator.usesSharedAnalysis = usesSharedAnalysis
         context.coordinator.usesInlineLivePresentation = usesInlineLivePresentation
         context.coordinator.usesTypewriterMode = usesTypewriterMode
+        context.coordinator.reportsMinimapSourceLocations = reportsMinimapSourceLocations
         context.coordinator.onVisibleSourceChange = onVisibleSourceChange
         context.coordinator.proofingSettingsStore = proofingSettingsStore
         context.coordinator.proofing = proofing
@@ -148,6 +154,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             coordinator.isRestoringSession = true
             model.restoreScroll(in: scrollView)
             coordinator.isRestoringSession = false
+            coordinator.scheduleVisibleSourceChange()
             model.restoreFocusIfNeeded(textView)
         }
         return scrollView
@@ -203,6 +210,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
         context.coordinator.usesInlineLivePresentation = usesInlineLivePresentation
         context.coordinator.usesTypewriterMode = usesTypewriterMode
         if !usesTypewriterMode { context.coordinator.cancelTypewriterFollow() }
+        context.coordinator.reportsMinimapSourceLocations = reportsMinimapSourceLocations
         context.coordinator.onVisibleSourceChange = onVisibleSourceChange
         context.coordinator.proofingSettingsStore = proofingSettingsStore
         context.coordinator.proofing = proofing
@@ -215,7 +223,9 @@ struct MarkdownTextEditor: NSViewRepresentable {
         }
         textView.applyHighlights(highlights, palette: context.coordinator.palette)
         if context.coordinator.appliedLayoutOptions != layoutOptions {
+            textView.pageGuideColumn = layoutOptions.showsPageGuide ? layoutOptions.pageGuideColumn : nil
             layoutOptions.apply(to: textView, in: scrollView)
+            (scrollView as? EditorScrollView)?.applyScrollPastEnd(layoutOptions)
             context.coordinator.appliedLayoutOptions = layoutOptions
             context.coordinator.lineNumberRuler?.refresh()
         }
@@ -231,6 +241,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             context.coordinator.lineNumberRuler?.refresh()
         }
         layoutOptions.synchronizeWidth(of: textView, in: scrollView)
+        context.coordinator.scheduleVisibleSourceChange()
         // Input methods keep composed text marked until the user confirms it, and marked text is
         // not reported to the binding. Replacing the contents here would destroy the composition
         // (AppKit then asks the input method to commit) and drop the text being typed. The
@@ -288,12 +299,14 @@ struct MarkdownTextEditor: NSViewRepresentable {
         }
         var usesInlineLivePresentation = false
         var usesTypewriterMode = false
+        var reportsMinimapSourceLocations = false
         /// 構文の色を当てる配色。変わると次の `refreshSyntax` で全体を塗り直す。
         var palette = EditorThemePalette.navy
         private var lastManualScroll = Date.distantPast
         private var isUserScrolling = false
         private var typewriterFollowTask: Task<Void, Never>?
         private var visibleSourceChangeTask: Task<Void, Never>?
+        private var shouldNotifyPreviewOfVisibleSource = false
         weak var proofingSettingsStore: EditorSettingsStore?
         var proofing = EditorProofingSettings()
         private var proofingSource: String?
@@ -341,6 +354,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
                 options.synchronizeWidth(of: textView, in: scrollView)
             }
             lineNumberRuler?.refresh()
+            scheduleVisibleSourceChange()
             scheduleTypewriterFollow()
         }
 
@@ -451,7 +465,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
                 at: textView.selectedRange().location) else { return }
             let clip = scrollView.contentView
             let visible = clip.bounds.height
-            let document = scrollView.documentView?.bounds.height ?? textView.bounds.height
+            let document = clip.documentRect.height
             guard let target = TypewriterScrolling.targetOrigin(
                 lineMidY: lineMidY, visibleHeight: visible, documentHeight: document,
                 currentOrigin: clip.bounds.origin.y,
@@ -703,26 +717,42 @@ struct MarkdownTextEditor: NSViewRepresentable {
             lineNumberRuler?.needsDisplay = true
             guard let scrollView, !isRestoringSession,
                   model.textView === textView else { return }
+            scheduleVisibleSourceChange(notifiesPreview: true)
             model.beginViewUpdate()
             defer { model.endViewUpdate() }
             model.scrollDidChange(scrollView.contentView.bounds.origin, in: scrollView)
+        }
+
+        @MainActor func scheduleVisibleSourceChange(notifiesPreview: Bool = false) {
+            let notifiesPreview = notifiesPreview && onVisibleSourceChange != nil
+            guard reportsMinimapSourceLocations || notifiesPreview else { return }
+            shouldNotifyPreviewOfVisibleSource = shouldNotifyPreviewOfVisibleSource || notifiesPreview
             // Bounds notifications can arrive during SwiftUI layout. The callback
             // also updates SwiftUI state, so deliver only the latest position later.
             guard visibleSourceChangeTask == nil else { return }
             visibleSourceChangeTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.visibleSourceChangeTask = nil
-                guard !Task.isCancelled, let scrollView = self.scrollView,
+                let notifiesPreview = self.shouldNotifyPreviewOfVisibleSource
+                self.shouldNotifyPreviewOfVisibleSource = false
+                guard !Task.isCancelled, !self.isRestoringSession, let scrollView = self.scrollView,
                       let editor = self.textView as? EditorTextView,
-                      self.model.textView === editor,
-                      let location = editor.firstVisibleSourceLocation(in: scrollView) else { return }
-                self.onVisibleSourceChange?(location)
+                      self.model.textView === editor else { return }
+                let locations = self.reportsMinimapSourceLocations ? editor.visibleSourceLocations(in: scrollView) : nil
+                if let locations {
+                    self.model.scrollDidChange(scrollView.contentView.bounds.origin, in: scrollView,
+                                               sourceLocations: locations)
+                }
+                if notifiesPreview, let top = locations?.lowerBound ?? editor.firstVisibleSourceLocation(in: scrollView) {
+                    self.onVisibleSourceChange?(top)
+                }
             }
         }
 
         @MainActor func cancelVisibleSourceChange() {
             visibleSourceChangeTask?.cancel()
             visibleSourceChangeTask = nil
+            shouldNotifyPreviewOfVisibleSource = false
         }
     }
 }
@@ -902,6 +932,16 @@ private final class EditorScrollView: NSScrollView {
     var onLayout: (() -> Void)?
     var onManualScroll: (() -> Void)?
 
+    func applyScrollPastEnd(_ options: EditorLayoutOptions) {
+        guard let clip = contentView as? EditorClipView else { return }
+        let fraction = options.scrollsPastEnd ? CGFloat(options.scrollPastEndPercentage) / 100 : 0
+        guard clip.scrollPastEndFraction != fraction else { return }
+        clip.scrollPastEndFraction = fraction
+        let constrained = clip.constrainBoundsRect(clip.bounds).origin
+        if constrained != clip.bounds.origin { clip.scroll(to: constrained) }
+        reflectScrolledClipView(clip)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         onManualScroll?()
         super.scrollWheel(with: event)
@@ -915,6 +955,17 @@ private final class EditorScrollView: NSScrollView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil { onWindowAttached?() }
+    }
+}
+
+private final class EditorClipView: NSClipView {
+    var scrollPastEndFraction: CGFloat = 0
+
+    override var documentRect: NSRect {
+        var rect = super.documentRect
+        // Extend the scroll range while leaving the text view and its layout intact.
+        if documentView != nil { rect.size.height += bounds.height * scrollPastEndFraction }
+        return rect
     }
 }
 
@@ -977,6 +1028,80 @@ extension NSTextView {
     }
 }
 
+private final class EditorTextContainer: NSTextContainer {
+    private struct LineIndentation {
+        var range: NSRange
+        var firstContentLocation: Int
+        var columns: Int
+    }
+
+    private var indentsWrappedLines = false
+    private var extraColumns = 0
+    private var spaceWidth: CGFloat = 0
+    private var tabWidth = 4
+    private var lastLine: LineIndentation?
+
+    override var isSimpleRectangularTextContainer: Bool {
+        !indentsWrappedLines && exclusionPaths.isEmpty && maximumNumberOfLines == 0
+    }
+
+    func configureWrappedLineIndent(active: Bool, extraColumns: Int) {
+        guard active != indentsWrappedLines || (active && extraColumns != self.extraColumns) else { return }
+        indentsWrappedLines = active
+        self.extraColumns = max(0, extraColumns)
+        layoutManager?.textContainerChangedGeometry(self)
+    }
+
+    func configureIndentMetrics(spaceWidth: CGFloat, tabWidth: Int) {
+        let tabWidth = max(1, tabWidth)
+        guard spaceWidth != self.spaceWidth || tabWidth != self.tabWidth else { return }
+        self.spaceWidth = spaceWidth
+        self.tabWidth = tabWidth
+        invalidateLineIndentation()
+        if indentsWrappedLines { layoutManager?.textContainerChangedGeometry(self) }
+    }
+
+    func invalidateLineIndentation() {
+        lastLine = nil
+    }
+
+    override func lineFragmentRect(forProposedRect proposedRect: NSRect, at characterIndex: Int,
+                                   writingDirection: NSWritingDirection,
+                                   remaining remainingRect: UnsafeMutablePointer<NSRect>?) -> NSRect {
+        var fragment = super.lineFragmentRect(forProposedRect: proposedRect, at: characterIndex,
+            writingDirection: writingDirection, remaining: remainingRect)
+        guard indentsWrappedLines, spaceWidth > 0,
+              let source = layoutManager?.textStorage?.mutableString,
+              characterIndex < source.length else { return fragment }
+        let line = indentation(containing: characterIndex, in: source)
+        guard characterIndex > line.range.location,
+              characterIndex >= line.firstContentLocation else { return fragment }
+
+        // Keep half the usable width for text even in a narrow pane or a deeply indented line.
+        let limit = max(0, fragment.width - 2 * lineFragmentPadding) / 2
+        let indent = min((CGFloat(line.columns) + CGFloat(extraColumns)) * spaceWidth, limit)
+        if writingDirection != .rightToLeft { fragment.origin.x += indent }
+        fragment.size.width -= indent
+        return fragment
+    }
+
+    private func indentation(containing location: Int, in source: NSString) -> LineIndentation {
+        if let lastLine, NSLocationInRange(location, lastLine.range) { return lastLine }
+        let range = source.lineRange(for: NSRange(location: location, length: 0))
+        var firstContent = range.location
+        var columns = 0
+        while firstContent < NSMaxRange(range) {
+            let character = source.character(at: firstContent)
+            guard character == 32 || character == 9 else { break }
+            columns += character == 9 ? tabWidth - columns % tabWidth : 1
+            firstContent += 1
+        }
+        let result = LineIndentation(range: range, firstContentLocation: firstContent, columns: columns)
+        lastLine = result
+        return result
+    }
+}
+
 final class EditorTextView: NSTextView {
     private(set) var isChangingEditability = false
     private var cachedSource: String?
@@ -987,6 +1112,32 @@ final class EditorTextView: NSTextView {
     private(set) var sourceRevision = 0
     private(set) var sourceReadCount = 0
     private let highlightPresentation = EditorHighlightPresentation()
+
+    var pageGuideColumn: Int? {
+        didSet { if oldValue != pageGuideColumn { needsDisplay = true } }
+    }
+
+    /// AppKit can resize the document view to its glyphs after the scroll view lays out.
+    var minimumPageGuideWidth: CGFloat = 0
+
+    override var frame: NSRect {
+        get { super.frame }
+        set {
+            var frame = newValue
+            frame.size.width = max(frame.width, minimumPageGuideWidth)
+            super.frame = frame
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(NSSize(width: max(newSize.width, minimumPageGuideWidth), height: newSize.height))
+    }
+
+    var pageGuideX: CGFloat? {
+        guard let pageGuideColumn, let font = appliedBodyFont ?? font, let textContainer else { return nil }
+        let columnWidth = ("0" as NSString).size(withAttributes: [.font: font]).width
+        return textContainerOrigin.x + textContainer.lineFragmentPadding + CGFloat(pageGuideColumn) * columnWidth
+    }
 
     var currentLineHighlightRange: NSRange? { highlightPresentation.currentLine }
     var matchingBracketHighlightRange: NSRange? { highlightPresentation.matchingBracket }
@@ -1023,6 +1174,14 @@ final class EditorTextView: NSTextView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        // Preserve AppKit's text storage, layout manager, and ownership of the text system.
+        if layoutManager != nil, let old = textContainer, !(old is EditorTextContainer) {
+            let container = EditorTextContainer(size: old.size)
+            container.lineFragmentPadding = old.lineFragmentPadding
+            container.widthTracksTextView = old.widthTracksTextView
+            container.heightTracksTextView = old.heightTracksTextView
+            replaceTextContainer(container)
+        }
         observeSourceEdits()
     }
 
@@ -1041,6 +1200,16 @@ final class EditorTextView: NSTextView {
         observesSourceEdits = true
         NotificationCenter.default.addObserver(self, selector: #selector(sourceStorageDidChange(_:)),
             name: NSTextStorage.didProcessEditingNotification, object: textStorage)
+    }
+
+    func configureWrappedLineIndent(active: Bool, extraColumns: Int) {
+        (textContainer as? EditorTextContainer)?.configureWrappedLineIndent(active: active,
+            extraColumns: extraColumns)
+    }
+
+    func configureWrappedLineIndentMetrics(spaceWidth: CGFloat, tabWidth: Int) {
+        (textContainer as? EditorTextContainer)?.configureIndentMetrics(spaceWidth: spaceWidth,
+            tabWidth: tabWidth)
     }
 
     /// `EditorTextStyle.apply(to:)` から呼ばれる。フォントファミリーを使っている間だけ、フォントの
@@ -1095,6 +1264,7 @@ final class EditorTextView: NSTextView {
     @objc private func sourceStorageDidChange(_ notification: Notification) {
         guard let storage = notification.object as? NSTextStorage,
               storage.editedMask.contains(.editedCharacters) else { return }
+        (textContainer as? EditorTextContainer)?.invalidateLineIndentation()
         let expected = pendingCharacterEdit
         pendingCharacterEdit = nil
         commandModel?.sourceStorageDidChange(range: expected?.range ?? NSRange(location: 0, length: 0), delta: expected?.delta ?? 0,
@@ -1319,12 +1489,31 @@ final class EditorTextView: NSTextView {
     }
 
     func firstVisibleSourceLocation(in scrollView: NSScrollView) -> Int? {
-        guard let layoutManager, let textContainer else { return nil }
         let visible = convert(scrollView.contentView.bounds, from: scrollView.contentView)
-        let point = NSPoint(x: 0, y: max(0, visible.minY - textContainerOrigin.y))
-        return min((sourceText as NSString).length,
-                   layoutManager.characterIndex(for: point, in: textContainer,
-                                                fractionOfDistanceBetweenInsertionPoints: nil))
+        return sourceLocation(atY: visible.minY)
+    }
+
+    func visibleSourceLocations(in scrollView: NSScrollView) -> ClosedRange<Int>? {
+        let visible = convert(scrollView.contentView.bounds, from: scrollView.contentView)
+        guard let first = sourceLocation(atY: visible.minY),
+              let last = sourceLocation(atY: max(visible.minY, visible.maxY.nextDown)) else { return nil }
+        return first...max(first, last)
+    }
+
+    private func sourceLocation(atY y: CGFloat) -> Int? {
+        guard let layoutManager, let textContainer, let textStorage else { return nil }
+        let containerY = y - textContainerOrigin.y
+        guard containerY > 0, textStorage.length > 0 else { return 0 }
+        let point = NSPoint(x: textContainer.lineFragmentPadding, y: containerY)
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+        guard layoutManager.isValidGlyphIndex(glyph) else { return textStorage.length }
+        var glyphRange = NSRange()
+        let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &glyphRange)
+        let characters = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        if containerY >= fragment.maxY, NSMaxRange(characters) >= textStorage.length {
+            return textStorage.length
+        }
+        return min(textStorage.length, characters.location)
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -1596,6 +1785,18 @@ final class EditorTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        if let x = pageGuideX, let color = textColor {
+            let scale = window?.backingScaleFactor ?? 1
+            let guide = NSRect(x: (x * scale).rounded() / scale, y: rect.minY,
+                               width: 1 / scale, height: rect.height)
+            color.withAlphaComponent(0.3).setFill()
+            guide.intersection(rect).fill()
+            color.withAlphaComponent(0.45).setFill()
+            for tick in pageGuideTicks(in: rect) {
+                NSRect(x: (tick.x * scale).rounded() / scale, y: tick.y - 3,
+                       width: 1 / scale, height: 3).intersection(rect).fill()
+            }
+        }
         let showsSearch = commandModel?.hasDocumentSearchHighlights == true
         guard showsSearch || highlightPresentation.hasHighlights,
               let layoutManager, let textContainer else { return }
@@ -1861,6 +2062,93 @@ final class EditorTextView: NSTextView {
     @objc private func performMarkdownCommand(_ item: NSMenuItem) {
         guard let command = item.representedObject as? EditorCommand else { return }
         command.perform(on: commandModel)
+    }
+}
+
+enum EditorPageGuide {
+    struct Boundary: Equatable {
+        let range: NSRange
+        let fraction: CGFloat
+    }
+
+    static func boundary(after column: Int, from start: Int, in source: NSString,
+                         tabWidth: Int) -> Boundary? {
+        guard column > 0 else { return nil }
+        var location = start
+        var columns = 0
+        let tabWidth = max(1, tabWidth)
+        while location < source.length {
+            let first = source.character(at: location)
+            let range: NSRange
+            let width: Int
+            switch first {
+            case 0x0A...0x0D, 0x85, 0x2028, 0x2029:
+                return nil
+            case 0x09:
+                range = NSRange(location: location, length: 1)
+                width = tabWidth - columns % tabWidth
+            case 0...0x7F where location + 1 == source.length || source.character(at: location + 1) < 0x80:
+                range = NSRange(location: location, length: 1)
+                width = 1
+            default:
+                range = source.rangeOfComposedCharacterSequence(at: location)
+                let character = source.substring(with: range)
+                width = character.unicodeScalars.contains(where: EditorUnicode.occupiesTwoColumns) ? 2 : 1
+            }
+            if columns + width >= column {
+                return Boundary(range: range, fraction: CGFloat(column - columns) / CGFloat(width))
+            }
+            columns += width
+            location = NSMaxRange(range)
+        }
+        return nil
+    }
+}
+
+extension EditorTextView {
+    func pageGuideTicks(in rect: NSRect) -> [NSPoint] {
+        guard let column = pageGuideColumn, let guideX = pageGuideX,
+              let manager = layoutManager, let container = textContainer,
+              let source = textStorage?.mutableString, source.length > 0 else { return [] }
+        let origin = textContainerOrigin
+        let visible = manager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+        let lineIndex = (enclosingScrollView?.verticalRulerView as? MarkdownLineNumberRulerView)?.index
+        var previousStart: Int?
+        var boundary: EditorPageGuide.Boundary?
+        var ticks: [NSPoint] = []
+        manager.enumerateLineFragments(forGlyphRange: visible) { fragment, _, _, glyphs, _ in
+            let characters = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            guard characters.length > 0 else { return }
+            let start: Int
+            if let lineIndex {
+                start = lineIndex.start(containing: characters.location)
+            } else {
+                var lineStart = 0
+                source.getLineStart(&lineStart, end: nil, contentsEnd: nil,
+                                    for: NSRange(location: characters.location, length: 0))
+                start = lineStart
+            }
+            if previousStart != start {
+                previousStart = start
+                boundary = EditorPageGuide.boundary(after: column, from: start, in: source,
+                                                     tabWidth: self.whitespaceTabWidth)
+            }
+            guard let boundary, NSLocationInRange(boundary.range.location, characters) else { return }
+            let target = manager.glyphRange(forCharacterRange: boundary.range, actualCharacterRange: nil)
+            guard target.length > 0 else { return }
+            let frame = manager.boundingRect(forGlyphRange: target, in: container)
+            guard frame.width > 0 else { return }
+            var bidiLevel: UInt8 = 0
+            _ = manager.getGlyphs(in: NSRange(location: target.location, length: 1), glyphs: nil,
+                                  properties: nil, characterIndexes: nil, bidiLevels: &bidiLevel)
+            let fraction = bidiLevel.isMultiple(of: 2) ? boundary.fraction : 1 - boundary.fraction
+            let x = origin.x + frame.minX + fraction * frame.width
+            let y = origin.y + fragment.maxY
+            if abs(x - guideX) > 1, x >= rect.minX, x <= rect.maxX, y > rect.minY, y - 3 < rect.maxY {
+                ticks.append(NSPoint(x: x, y: y))
+            }
+        }
+        return ticks
     }
 }
 

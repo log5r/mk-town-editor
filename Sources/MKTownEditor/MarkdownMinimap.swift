@@ -55,6 +55,30 @@ struct MarkdownMinimapPlan: Equatable, Sendable {
         let line = min(lineStarts.count - 1, Int(clamped * Double(lineStarts.count)))
         return lineStarts[line]
     }
+
+    func adjustedLocation(from sourceLocation: Int, increment: Bool) -> Int {
+        let step = max(1, lineCount / 10)
+        let line = lineIndex(containing: sourceLocation) + (increment ? step : -step)
+        return lineStarts[min(lineCount - 1, max(0, line))]
+    }
+
+    /// 表示中の折り返し行も、移動先と同じ論理行の座標で表す。
+    func visibleFractions(for sourceLocations: ClosedRange<Int>) -> ClosedRange<Double> {
+        let count = Double(lineStarts.count)
+        let first = lineIndex(containing: sourceLocations.lowerBound)
+        let last = lineIndex(containing: sourceLocations.upperBound)
+        return (Double(first) / count)...(Double(last + 1) / count)
+    }
+
+    private func lineIndex(containing location: Int) -> Int {
+        var lower = 0
+        var upper = lineStarts.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if lineStarts[middle] <= location { lower = middle + 1 } else { upper = middle }
+        }
+        return max(0, lower - 1)
+    }
 }
 
 @MainActor
@@ -102,9 +126,16 @@ struct MarkdownMinimapView: View {
     @ObservedObject var viewportState: EditorViewportState
     let onNavigate: (Int) -> Void
 
-    private var viewport: EditorViewport { viewportState.viewport }
+    private var visibleFractions: ClosedRange<Double> {
+        let viewport = viewportState.viewport
+        if store.isCurrent, let plan = store.plan, let locations = viewport.sourceLocations {
+            return plan.visibleFractions(for: locations)
+        }
+        return viewport.topFraction...min(1, viewport.topFraction + viewport.visibleFraction)
+    }
 
     var body: some View {
+        let fractions = visibleFractions
         GeometryReader { geometry in
             Canvas { context, size in
                 guard let plan = store.plan else { return }
@@ -115,10 +146,10 @@ struct MarkdownMinimapView: View {
                                      height: max(1, rowHeight * 0.55))
                     context.fill(Path(bar), with: .color(.secondary.opacity(0.42)))
                 }
-                let top = CGFloat(viewport.topFraction) * size.height
-                let height = max(8, CGFloat(viewport.visibleFraction) * size.height)
-                let marker = CGRect(x: 1, y: top, width: size.width - 2,
-                                    height: min(height, size.height - top))
+                let visible = fractions.upperBound - fractions.lowerBound
+                let height = min(size.height, max(8, CGFloat(visible) * size.height))
+                let top = min(CGFloat(fractions.lowerBound) * size.height, size.height - height)
+                let marker = CGRect(x: 1, y: top, width: size.width - 2, height: height)
                 context.fill(Path(marker), with: .color(.accentColor.opacity(0.15)))
                 context.stroke(Path(marker), with: .color(.accentColor.opacity(0.7)), lineWidth: 1)
             }
@@ -128,11 +159,12 @@ struct MarkdownMinimapView: View {
                 onNavigate(plan.location(at: Double(value.location.y / geometry.size.height)))
             })
             .accessibilityLabel("文書ミニマップ")
-            .accessibilityValue("位置 \(Int(viewport.topFraction * 100))%")
+            .accessibilityValue("位置 \(Int(fractions.lowerBound * 100))%")
             .accessibilityAdjustableAction { direction in
                 guard store.isCurrent, let plan = store.plan else { return }
-                let change = direction == .increment ? 0.1 : -0.1
-                onNavigate(plan.location(at: viewport.topFraction + change))
+                let top = viewportState.viewport.sourceLocations?.lowerBound
+                    ?? plan.location(at: fractions.lowerBound)
+                onNavigate(plan.adjustedLocation(from: top, increment: direction == .increment))
             }
             .help("クリックまたはドラッグして文書内を移動")
         }
