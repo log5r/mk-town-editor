@@ -18,11 +18,12 @@ Swift Packageの実行ファイルはアプリバンドルではなく、Info.pl
 1. 第1引数が `rebuild` なら `swift package clean` を実行する。
 2. `swift build --configuration release` でビルドし、`--show-bin-path` で成果物のディレクトリを得る。リンクには `-isysroot` を渡し、実行ファイルに使ったSDKの版を記録させる。これがないとmacOS 26以降でもLiquid Glassで描かれない（[SwiftPMのビルドがLiquid Glassで描かれない](swiftpm-sdk-version.md)）。
 3. `Tools/make-app-bundle.sh` でアプリバンドルを組み立て、アドホック署名する。実行ファイルが記録したSDKのメジャー版が使っているSDKより古ければ、組み立てずに失敗する。
-4. `open -a .build/MKTownEditor.app` で起動する。残りの引数に書類を渡すと、その書類を開く。表示は設定の「書類を開いたときの表示」に従い、既定ではプレビューで始まる（[設計判断](hig-ux-decisions.md#書類を開いたときの表示)）。相対パスは `start.sh` を実行したディレクトリを基準に解決する。存在しないパスやディレクトリを渡すと、ビルドせずに使い方を表示して終了する。
+4. `rebuild` の場合は `./install.sh --app "$app"` でビルド済みのアプリを `~/Applications/MKTownEditor.app` に配置する。既存アプリの置き換えとLaunch Servicesへの登録を `install.sh` に委ね、Xcodeでの再ビルドは行わない。配置前に同じBundle IDの起動中アプリを強制終了する。配置に失敗した場合は起動せずに終了する。
+5. `open -a .build/MKTownEditor.app` で起動する。残りの引数に書類を渡すと、その書類を開く。表示は設定の「書類を開いたときの表示」に従い、既定ではプレビューで始まる（[設計判断](hig-ux-decisions.md#書類を開いたときの表示)）。相対パスは `start.sh` を実行したディレクトリを基準に解決する。存在しないパスやディレクトリを渡すと、ビルドせずに使い方を表示して終了する。
 
 ```sh
 ./start.sh                      # 差分ビルドして起動
-./start.sh rebuild              # 成果物を削除してから起動
+./start.sh rebuild              # 成果物を削除し、~/Applicationsにも配置して起動
 ./start.sh notes/a.md b.md      # 起動して書類を開く
 ./start.sh rebuild notes/a.md   # 両方を指定する
 ```
@@ -76,7 +77,7 @@ Xcodeのテストは `SWIFT_PACKAGE` を定義しないビルドで動くため�
 ## 制約
 
 - **アドホック署名**：開発者IDで署名していないため、配布には使えない。手元のMacで起動するためだけの署名である。ビルドのたびに署名が変わるので、ローカルネットワークの許可を再度求められる可能性がある。
-- **起動中のアプリ**：同じバンドルのアプリが起動中だと、`open` は既存のプロセスを前面に出すだけで、新しいビルドは起動しない。`start.sh` はこの場合に警告を表示する。新しいビルドを試すには、先にアプリを終了する。
+- **起動中のアプリ**：通常起動では、同じバンドルのアプリが起動中だと、`open` は既存のプロセスを前面に出すだけで、新しいビルドは起動しない。`start.sh` はこの場合に警告を表示する。新しいビルドを試すには、先にアプリを終了する。`rebuild` 時は `install.sh` が同じBundle IDのアプリを配置前に強制終了する。
 - **同じバンドルIDの複数登録**：Xcodeのビルド（DerivedData内）と、ワークツリーごとの `.build/MKTownEditor.app` はどれも `com.mktown.editor` として登録される。URLスキームや書類の関連付けがどのコピーに渡るかはLaunch Servicesが決めるので、複数のコピーがあると意図しないビルドが開く場合がある。
 - **Info.plistの文言**：`NSLocalNetworkUsageDescription` とサービスメニューの項目名は日本語だけで、`InfoPlist.strings` による英語訳はない。
 - **Xcodeビルドの言語**：Xcodeプロジェクトの `DEVELOPMENT_LANGUAGE` は `en` のままで、Xcodeからビルドしたアプリは `-AppleLanguages '(ja)'` を指定してもメニューがすべて英語になった（2026-10-08に確認）。このリポジトリの作業範囲では `start.sh` のバンドルだけを `ja` にし、Xcode側の設定は変えていない。
@@ -84,7 +85,7 @@ Xcodeのテストは `SWIFT_PACKAGE` を定義しないビルドで動くため�
 
 ## 検証
 
-- `python3 -B -m unittest discover -s Tools -p 'test_*.py'` で、`start.sh` の引数処理と呼び出し順、バンドルの構成、Info.plistの展開とXcodeプロジェクトとの一致、アプリアイコンの変換、文字列テーブルのコピー、アドホック署名、テストターゲットとスキームの設定を確認する。GUIは起動しない。
+- `python3 -B -m unittest discover -s Tools -p 'test_*.py'` で、`start.sh` の引数処理と呼び出し順（`rebuild` 時の配置と配置失敗時の起動中止を含む）、バンドルの構成、Info.plistの展開とXcodeプロジェクトとの一致、アプリアイコンの変換、文字列テーブルのコピー、アドホック署名、テストターゲットとスキームの設定を確認する。GUIは起動しない。
 - `ApplicationBundleInfoTests` で、`Support/Info.plist` がURLスキーム、ローカルネットワークの利用目的、TCPとUDPの両方のBonjourサービス型、書類タイプ、サービスメニューのメッセージを宣言し、それぞれがコード側の値と一致することを確認する。
 - 2026-10-08に実機で次を確認した。
   - `./start.sh <書類>` で起動したプロセスは `lsappinfo list` で `type="Foreground"`、`bundleID="com.mktown.editor"` になり、書類のウインドウが開いた。

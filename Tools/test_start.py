@@ -42,6 +42,8 @@ class StartScriptTests(unittest.TestCase):
         self.write_executable(binary_dir / "xcrun", f'#!/bin/bash\necho "{self.sdk}"\n')
         self.write_executable(self.project / "Tools" / "make-app-bundle.sh",
                               RECORDER + 'exit "$BUNDLE_STATUS"\n')
+        self.write_executable(self.project / "install.sh",
+                              RECORDER + 'exit "$INSTALL_STATUS"\n')
         self.environment = {
             **os.environ,
             "PATH": f"{binary_dir}:/usr/bin:/bin",
@@ -50,6 +52,7 @@ class StartScriptTests(unittest.TestCase):
             "CLEAN_STATUS": "0",
             "BUILD_STATUS": "0",
             "BUNDLE_STATUS": "0",
+            "INSTALL_STATUS": "0",
             "OPEN_STATUS": "0",
         }
 
@@ -78,14 +81,18 @@ class StartScriptTests(unittest.TestCase):
         return ["-Xswiftc", "-Xclang-linker", "-Xswiftc", "-isysroot",
                 "-Xswiftc", "-Xclang-linker", "-Xswiftc", self.sdk]
 
-    def launch_calls(self, *documents):
-        return [
+    def launch_calls(self, *documents, rebuild=False):
+        calls = [self.call("swift", "package", "clean")] if rebuild else []
+        calls.extend([
             self.call("swift", "build", "--configuration", "release", *self.link_flags()),
             self.call("swift", "build", "--configuration", "release", *self.link_flags(),
                       "--show-bin-path"),
             self.call("make-app-bundle.sh", str(self.products), str(self.app)),
-            self.call("open", "-a", str(self.app), *documents),
-        ]
+        ])
+        if rebuild:
+            calls.append(self.call("install.sh", "--app", str(self.app)))
+        calls.append(self.call("open", "-a", str(self.app), *documents))
+        return calls
 
     def test_normal_start_builds_bundles_and_opens_the_release_app(self):
         result = self.run_script()
@@ -106,10 +113,10 @@ class StartScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("already running", result.stderr)
 
-    def test_rebuild_cleans_before_building_and_opening(self):
+    def test_rebuild_cleans_builds_installs_and_opens_in_order(self):
         result = self.run_script("rebuild")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls(), [self.call("swift", "package", "clean"), *self.launch_calls()])
+        self.assertEqual(self.calls(), self.launch_calls(rebuild=True))
 
     def test_documents_are_opened_by_absolute_path_relative_to_the_caller(self):
         (self.root / "notes").mkdir()
@@ -119,25 +126,35 @@ class StartScriptTests(unittest.TestCase):
         absolute.write_text("b\n")
         result = self.run_script("rebuild", "notes/日本語 メモ.md", str(absolute))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls(), [
-            self.call("swift", "package", "clean"),
-            *self.launch_calls(str(relative), str(absolute)),
-        ])
+        self.assertEqual(self.calls(), self.launch_calls(str(relative), str(absolute), rebuild=True))
 
     def test_clean_failure_prevents_start(self):
         self.environment["CLEAN_STATUS"] = "17"
         self.assertEqual(self.run_script("rebuild").returncode, 17)
         self.assertEqual(self.calls(), [self.call("swift", "package", "clean")])
 
-    def test_build_failure_prevents_bundling_and_opening(self):
+    def test_build_failure_prevents_bundling_installing_and_opening(self):
         self.environment["BUILD_STATUS"] = "23"
-        self.assertEqual(self.run_script().returncode, 23)
-        self.assertEqual(self.calls(), self.launch_calls()[:1])
+        for arguments in [(), ("rebuild",)]:
+            with self.subTest(arguments=arguments):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_script(*arguments).returncode, 23)
+                count = 2 if arguments else 1
+                self.assertEqual(self.calls(), self.launch_calls(rebuild=bool(arguments))[:count])
 
-    def test_bundle_failure_prevents_opening(self):
+    def test_bundle_failure_prevents_installing_and_opening(self):
         self.environment["BUNDLE_STATUS"] = "29"
-        self.assertEqual(self.run_script().returncode, 29)
-        self.assertEqual(self.calls(), self.launch_calls()[:3])
+        for arguments in [(), ("rebuild",)]:
+            with self.subTest(arguments=arguments):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_script(*arguments).returncode, 29)
+                count = 4 if arguments else 3
+                self.assertEqual(self.calls(), self.launch_calls(rebuild=bool(arguments))[:count])
+
+    def test_install_failure_prevents_opening(self):
+        self.environment["INSTALL_STATUS"] = "37"
+        self.assertEqual(self.run_script("rebuild").returncode, 37)
+        self.assertEqual(self.calls(), self.launch_calls(rebuild=True)[:-1])
 
     def test_open_failure_is_propagated(self):
         self.environment["OPEN_STATUS"] = "31"
