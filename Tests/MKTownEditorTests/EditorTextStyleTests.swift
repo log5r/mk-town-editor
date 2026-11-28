@@ -182,5 +182,7 @@ final class EditorTextStyleTests: XCTestCase {
         XCTAssertFalse(scrollView.hasHorizontalScroller)
         XCTAssertTrue(textView.textContainer!.widthTracksTextView)
         XCTAssertFalse(textView.isHorizontallyResizable)
+        XCTAssertEqual(textView.textContainer!.containerSize.width,
+                       textView.bounds.width - textView.textContainerInset.width * 2, accuracy: 0.5)
     }
 }

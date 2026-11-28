@@ -494,8 +494,12 @@ struct EditorLayoutOptions: Equatable {
         textView.isHorizontallyResizable = !wrapsLines
         textView.autoresizingMask = wrapsLines ? [.width] : []
         textView.textContainer?.widthTracksTextView = wrapsLines
+        // Width tracking only updates the container when the text view changes size.
+        let containerWidth = wrapsLines
+            ? max(0, textView.bounds.width - textView.textContainerInset.width * 2)
+            : CGFloat.greatestFiniteMagnitude
         textView.textContainer?.containerSize = NSSize(
-            width: wrapsLines ? 0 : CGFloat.greatestFiniteMagnitude,
+            width: containerWidth,
             height: CGFloat.greatestFiniteMagnitude
         )
         synchronizeWidth(of: textView, in: scrollView)
@@ -503,7 +507,9 @@ struct EditorLayoutOptions: Equatable {
 
     @MainActor
     func synchronizeWidth(of textView: NSTextView, in scrollView: NSScrollView) {
-        let viewportWidth = scrollView.contentSize.width
+        // AppKit can overlay the ruler on the clip view and reserve its width as an inset.
+        let insets = scrollView.contentView.contentInsets
+        let viewportWidth = max(0, scrollView.contentSize.width - insets.left - insets.right)
         let requiredWidth: CGFloat
         if wrapsLines {
             requiredWidth = viewportWidth

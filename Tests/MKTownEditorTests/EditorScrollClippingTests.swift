@@ -72,6 +72,72 @@ final class EditorScrollClippingTests: XCTestCase {
         }
     }
 
+    func testSourceEditorFitsWrappedListTextInsideThePane() throws {
+        let item = String(repeating: "asfd", count: 86)
+        let source = "# Title\n\n- \(item)\n- "
+        let model = MarkdownEditorModel()
+        func editorView(wrapsLines: Bool = true, showsLineNumbers: Bool = true) -> MarkdownTextEditor {
+            MarkdownTextEditor(text: .constant(source), model: model,
+                               layoutOptions: EditorLayoutOptions(wrapsLines: wrapsLines,
+                                                                  showsLineNumbers: showsLineNumbers))
+        }
+        let host = NSHostingView(rootView: editorView())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 500),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(findTextScrollView(in: host))
+        let editor = try XCTUnwrap(scroll.documentView as? EditorTextView)
+        let manager = try XCTUnwrap(editor.layoutManager)
+        let container = try XCTUnwrap(editor.textContainer)
+        let itemRange = (source as NSString).range(of: item)
+
+        func assertWrappedTextFits(_ message: String) {
+            host.layoutSubtreeIfNeeded()
+            manager.ensureLayout(for: container)
+            let glyphs = manager.glyphRange(forCharacterRange: itemRange, actualCharacterRange: nil)
+            var fragments = 0
+            var rightmostEdge: CGFloat = 0
+            manager.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, _, _ in
+                let inClip = editor.convert(used.offsetBy(dx: editor.textContainerOrigin.x,
+                                                          dy: editor.textContainerOrigin.y), to: scroll.contentView)
+                rightmostEdge = max(rightmostEdge, inClip.maxX)
+                fragments += 1
+            }
+            XCTAssertGreaterThan(fragments, 1, message)
+            let rightMargin = scroll.contentView.bounds.maxX - rightmostEdge
+            XCTAssertGreaterThanOrEqual(rightMargin, editor.textContainerInset.width - 0.5, message)
+        }
+
+        // A legacy scrollbar can narrow the clip view in addition to the ruler's inset.
+        scroll.autohidesScrollers = false
+        for style in [NSScroller.Style.overlay, .legacy] {
+            scroll.scrollerStyle = style
+            for width in [470.0, 320.0, 600.0] {
+                window.setContentSize(NSSize(width: width, height: 500))
+                assertWrappedTextFits("Pane width \(width), scroller style \(style)")
+            }
+
+            host.rootView = editorView(showsLineNumbers: false)
+            assertWrappedTextFits("Hidden ruler, scroller style \(style)")
+            XCTAssertFalse(scroll.rulersVisible)
+            host.rootView = editorView()
+            assertWrappedTextFits("Restored ruler, scroller style \(style)")
+            XCTAssertTrue(scroll.rulersVisible)
+
+            let leadingEdge = scroll.contentView.bounds.minX
+            host.rootView = editorView(wrapsLines: false)
+            host.layoutSubtreeIfNeeded()
+            scroll.contentView.scroll(to: NSPoint(x: 200, y: scroll.contentView.bounds.minY))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            XCTAssertGreaterThan(scroll.contentView.bounds.minX, leadingEdge)
+            host.rootView = editorView()
+            assertWrappedTextFits("Restored wrapping, scroller style \(style)")
+            XCTAssertEqual(scroll.contentView.bounds.minX, leadingEdge, accuracy: 0.5)
+        }
+    }
+
     func testPlainTextPreviewClipsBackgroundAtPaneBoundary() throws {
         // Plain paragraphs use the AppKit preview, unlike structured headings.
         let host = NSHostingView(rootView: MarkdownPreview(markdown: "Plain paragraph",
