@@ -1,0 +1,221 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import MKTownEditor
+
+@MainActor
+final class EditorMultiCursorEditingTests: XCTestCase {
+    func testTypingReplacesAllRangesAndOneUndoRestoresTheDocument() throws {
+        let (view, window) = makeEditor("one and two")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges([NSRange(location: 0, length: 3), NSRange(location: 8, length: 3)])
+
+        view.insertText("🙂", replacementRange: NSRange(location: NSNotFound, length: 0))
+
+        XCTAssertEqual(view.string, "🙂 and 🙂")
+        XCTAssertEqual(view.editorSelectedRanges, carets(2, 9))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(view.string, "one and two")
+        manager.redo()
+        XCTAssertEqual(view.string, "🙂 and 🙂")
+    }
+
+    func testSuccessiveTypingAtCaretsHasSeparateUndoAndRedoWithValidRanges() {
+        let (view, window) = makeEditor("a\nb")
+        defer { window.contentView = nil }
+        let undo = ExplicitEventUndoProvider()
+        window.delegate = undo
+        XCTAssertTrue(view.undoManager === undo.manager)
+        view.setEditorSelectedRanges(carets(1, 3))
+        let replacement = NSRange(location: NSNotFound, length: 0)
+
+        undo.event { view.insertText("🙂", replacementRange: replacement) }
+        XCTAssertEqual(view.string, "a🙂\nb🙂")
+        XCTAssertEqual(view.editorSelectedRanges, carets(3, 7))
+        undo.event { view.insertText("z", replacementRange: replacement) }
+        XCTAssertEqual(view.string, "a🙂z\nb🙂z")
+        XCTAssertEqual(view.editorSelectedRanges, carets(4, 9))
+
+        for expected in ["a🙂\nb🙂", "a\nb"] {
+            undo.manager.undo()
+            XCTAssertEqual(view.string, expected)
+            assertSelectionsInBounds(in: view)
+        }
+        for expected in ["a🙂\nb🙂", "a🙂z\nb🙂z"] {
+            undo.manager.redo()
+            XCTAssertEqual(view.string, expected)
+            assertSelectionsInBounds(in: view)
+        }
+    }
+
+    func testAlternateTypingCommandsInsertTheirCharactersAtEachCaret() {
+        let cases: [(Selector, String)] = [
+            (#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), "\n"),
+            (#selector(NSResponder.insertLineBreak(_:)), "\u{2028}"),
+            (#selector(NSResponder.insertTabIgnoringFieldEditor(_:)), "\t"),
+            (#selector(NSResponder.insertSingleQuoteIgnoringSubstitution(_:)), "'"),
+            (#selector(NSResponder.insertDoubleQuoteIgnoringSubstitution(_:)), "\""),
+        ]
+        for (command, value) in cases {
+            let (view, window) = makeEditor("ab\ncd")
+            defer { window.contentView = nil }
+            view.setEditorSelectedRanges(carets(1, 4))
+
+            view.doCommand(by: command)
+
+            XCTAssertEqual(view.string, "a\(value)b\nc\(value)d")
+            XCTAssertEqual(view.editorSelectedRanges, carets(2, 6))
+        }
+    }
+
+    func testBackwardDeletionUsesGraphemesAndKeepsCaretsAtBoundaries() throws {
+        let source = "🙂x\ne\u{301}y"
+        let (view, window) = makeEditor(source)
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(0, 2, 6))
+
+        view.deleteBackward(nil)
+
+        XCTAssertEqual(view.string, "x\ny")
+        XCTAssertEqual(view.editorSelectedRanges, carets(0, 2))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(view.string.utf16.map { $0 }, source.utf16.map { $0 })
+    }
+
+    func testForwardDeletionCoalescesAdjacentRanges() throws {
+        let (view, window) = makeEditor("abcd ef")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges([NSRange(location: 0, length: 2), NSRange(location: 2, length: 0),
+                                      NSRange(location: 6, length: 0)])
+
+        view.deleteForward(nil)
+
+        XCTAssertEqual(view.string, "d e")
+        XCTAssertEqual(view.editorSelectedRanges, carets(0, 3))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(view.string, "abcd ef")
+    }
+
+    func testDeleteToEndOfParagraphKeepsOrDeletesTerminatorsDependingOnCaretLocation() throws {
+        let source = "abcd\nxy\nlast"
+        let (view, window) = makeEditor(source)
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(2, 7, 9))
+
+        view.doCommand(by: #selector(NSResponder.deleteToEndOfParagraph(_:)))
+
+        XCTAssertEqual(view.string, "ab\nxyl")
+        XCTAssertEqual(view.editorSelectedRanges, carets(2, 5, 6))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(view.string, source)
+    }
+
+    func testCompositionUsesOnlyTheFirstCaret() {
+        let (view, window) = makeEditor("ab\ncd")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(1, 4))
+        let defaultReplacement = NSRange(location: NSNotFound, length: 0)
+
+        view.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0),
+                           replacementRange: defaultReplacement)
+
+        XCTAssertTrue(view.hasMarkedText())
+        XCTAssertEqual(view.string, "aにほb\ncd")
+        XCTAssertEqual(view.editorSelectedRanges, carets(3))
+
+        view.insertText("日本", replacementRange: defaultReplacement)
+
+        XCTAssertFalse(view.hasMarkedText())
+        XCTAssertEqual(view.string, "a日本b\ncd")
+        XCTAssertEqual(view.editorSelectedRanges, carets(3))
+    }
+
+    func testArrowMovementKeepsCaretsOnTheirOwnRowsAndRespectsGraphemes() {
+        let (view, window) = makeEditor("ab\ncd\nef\n🙂y\n🙂z")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(1, 4))
+
+        view.moveDown(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(4, 7))
+        view.moveUp(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(1, 4))
+
+        view.moveToEndOfLine(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(2, 5))
+        view.moveToLeftEndOfLine(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(0, 3))
+
+        view.setEditorSelectedRanges(carets(1, 4))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfParagraph(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, carets(2, 5))
+        view.doCommand(by: #selector(NSResponder.moveToBeginningOfParagraph(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, carets(0, 3))
+
+        view.setEditorSelectedRanges(carets(9, 13))
+        view.moveRight(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(11, 15))
+        view.moveLeft(nil)
+        XCTAssertEqual(view.editorSelectedRanges, carets(9, 13))
+    }
+
+    func testPasteReplacesSelectedTextAndInsertsAtCaretsWithOneUndo() throws {
+        let source = "one\r\nmid\ntwo\r\n"
+        var document = try MarkdownDocument(data: Data(source.utf8))
+        let binding = Binding(get: { document }, set: { document = $0 })
+        let (view, window) = makeEditor(document.text)
+        defer { window.contentView = nil }
+        let coordinator = MarkdownTextEditor.Coordinator(text: binding.text, model: MarkdownEditorModel(),
+                                                         document: binding)
+        coordinator.textView = view
+        view.delegate = coordinator
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        XCTAssertTrue(board.setString("A\r\nB", forType: .string))
+        view.imagePasteboard = board
+        view.setEditorSelectedRanges([NSRange(location: 0, length: 3), NSRange(location: 11, length: 0)])
+
+        view.paste(nil)
+
+        let expected = "A\r\nB\r\nmid\ntwoA\r\nB\r\n"
+        XCTAssertEqual(view.string, MarkdownTextFormat.normalizedText(expected))
+        XCTAssertEqual(try document.encodedData(), Data(expected.utf8))
+        XCTAssertEqual(view.editorSelectedRanges, carets(3, 14))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(try document.encodedData(), Data(source.utf8))
+        manager.redo()
+        XCTAssertEqual(try document.encodedData(), Data(expected.utf8))
+        withExtendedLifetime(coordinator) {}
+    }
+
+    private func makeEditor(_ source: String) -> (EditorTextView, NSWindow) {
+        let view = EditorTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 160))
+        view.isRichText = false
+        view.allowsUndo = true
+        view.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        view.string = source
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.makeFirstResponder(view)
+        return (view, window)
+    }
+
+    private func carets(_ locations: Int...) -> [NSRange] {
+        locations.map { NSRange(location: $0, length: 0) }
+    }
+
+    private func assertSelectionsInBounds(in view: EditorTextView,
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        let length = view.string.utf16.count
+        XCTAssertFalse(view.editorSelectedRanges.isEmpty, file: file, line: line)
+        for range in view.editorSelectedRanges {
+            XCTAssertTrue((0...length).contains(range.location) && range.length >= 0 &&
+                          range.length <= length - range.location, file: file, line: line)
+        }
+    }
+}

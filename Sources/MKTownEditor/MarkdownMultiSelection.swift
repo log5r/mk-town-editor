@@ -71,6 +71,43 @@ enum MarkdownSelectionOccurrences {
     }
 }
 
+enum MarkdownMultipleSelections {
+    static func togglingCaret(at location: Int, in selections: [NSRange]) -> [NSRange] {
+        var ranges = normalized(selections)
+        if let index = ranges.firstIndex(where: {
+            $0.length == 0 ? $0.location == location : NSLocationInRange(location, $0)
+        }) {
+            if ranges.count > 1 { ranges.remove(at: index) }
+            return ranges
+        }
+        return adding(NSRange(location: location, length: 0), to: ranges)
+    }
+
+    static func adding(_ range: NSRange, to selections: [NSRange]) -> [NSRange] {
+        normalized(selections + [range])
+    }
+
+    static func normalized(_ selections: [NSRange]) -> [NSRange] {
+        let sorted = selections.sorted {
+            if $0.location == $1.location { return $0.length > $1.length }
+            return $0.location < $1.location
+        }
+        var ranges: [NSRange] = []
+        for range in sorted {
+            if let last = ranges.last {
+                if range == last { continue }
+                if range.location < NSMaxRange(last) ||
+                    (range.location == NSMaxRange(last) && range.length > 0 && last.length > 0) {
+                    ranges[ranges.count - 1] = NSUnionRange(last, range)
+                    continue
+                }
+            }
+            ranges.append(range)
+        }
+        return ranges
+    }
+}
+
 extension MarkdownFormattingStyle {
     var supportsMultipleSelections: Bool {
         switch self {

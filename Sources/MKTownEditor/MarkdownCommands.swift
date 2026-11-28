@@ -337,7 +337,8 @@ struct MarkdownCommands: Commands {
             Button("改行コードを保持してペースト") {
                 (NSApp.keyWindow?.firstResponder as? EditorTextView)?.pastePreservingNewlines()
             }
-            .disabled(editorModel?.canExecuteCommand != true || !(NSApp.keyWindow?.firstResponder is EditorTextView))
+            .disabled((editorModel?.canExecuteCommand != true && editorModel?.canExecuteMultiSelectionCommand != true) ||
+                      !(NSApp.keyWindow?.firstResponder is EditorTextView))
             Button("HTML・RTFとしてコピー") { copyRichAction?() }
                 .disabled(copyRichAction == nil || editorModel?.hasActiveEditor != true ||
                           !editorHasTextSelection)

@@ -59,8 +59,8 @@ final class EditorHighlightPresentation {
     func updateSelection(in view: EditorTextView, matchesCrossedBracket: Bool) {
         guard settings.currentLine || settings.matchingBrackets || settings.selectedWord,
               let source = view.textStorage?.mutableString else { return }
-        let selections = view.selectedRanges
-        let selection = selections.count == 1 ? selections.first?.rangeValue : nil
+        let selections = view.editorSelectedRanges
+        let selection = selections.count == 1 ? selections.first : nil
         updateCurrentLine(for: selection, source: source, in: view)
 
         if view.hasMarkedText() {
@@ -145,7 +145,7 @@ final class EditorHighlightPresentation {
         wordTask = Task { [weak self, weak view] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard !Task.isCancelled, let view, !view.hasMarkedText(),
-                  view.selectedRanges.count == 1, view.selectedRange() == selection,
+                  view.editorSelectedRanges == [selection],
                   let source = view.textStorage?.mutableString,
                   let word = EditorHighlightMatching.selectedWord(in: source, selection: selection) else { return }
             self?.selectedWord = word

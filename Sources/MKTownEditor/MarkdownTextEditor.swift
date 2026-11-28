@@ -250,7 +250,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             context.coordinator.refreshSyntax()
             return
         }
-        let selections = textView.selectedRanges.map(\.rangeValue)
+        let selections = textView.editorSelectedRanges
         textView.clearFolds()
         textView.approvedEdit = nil
         textView.replaceEditorText(with: text)
@@ -267,8 +267,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
                                 length: min(max(0, selection.length), length - location))
             if !restored.contains(range) { restored.append(range) }
         }
-        textView.setSelectedRanges(restored.map(NSValue.init(range:)), affinity: .upstream,
-                                   stillSelecting: false)
+        textView.setEditorSelectedRanges(restored, affinity: .upstream)
         textView.refreshHighlights()
         Task { @MainActor [weak scrollView, weak model] in
             guard let scrollView, let model,
@@ -368,7 +367,17 @@ struct MarkdownTextEditor: NSViewRepresentable {
             let undoManager = editor.undoManager
             let undoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
             let paste = editor.pendingPaste
-            if !undoing, let edit = editor.approvedEdit,
+            if !undoing, let edit = editor.pendingMultipleEdit,
+               previousFormat.hasMixedNewlines || edit.preservingNewlines {
+                var edited = updated
+                if edited.replaceText(in: edit.ranges, with: edit.replacement,
+                                      preservingNewlines: edit.preservingNewlines),
+                   MarkdownTextFormat.identicalText(edited.text, source) {
+                    updated = edited
+                } else {
+                    updated.text = source
+                }
+            } else if !undoing, let edit = editor.approvedEdit,
                previousFormat.hasMixedNewlines || paste?.preserve == true,
                paste != nil || edit.range.length == 0 || !edit.replacement.utf8.contains(10) {
                 // In adjacent blank lines a diff of the two strings cannot locate the edit.
@@ -515,8 +524,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
                 highlightedWithLivePresentation = usesInlineLivePresentation
                 highlightedPalette = palette
             }
-            let selections = textView.window?.firstResponder === textView
-                ? textView.selectedRanges.map(\.rangeValue) : []
+            let selections = textView.window?.firstResponder === textView ? textView.editorSelectedRanges : []
             inlineLiveDisplay?.update(in: textView,
                 activeLines: MarkdownInlineLivePresentation.activeLines(in: source, selections: selections),
                 force: needsBase)
@@ -526,8 +534,9 @@ struct MarkdownTextEditor: NSViewRepresentable {
             guard let textView, model.textView === textView else { return }
             model.beginViewUpdate()
             defer { model.endViewUpdate() }
-            (textView as? EditorTextView)?.unfold(containing: textView.selectedRange())
-            model.selectionDidChange(textView.selectedRanges.map(\.rangeValue))
+            let selections = textView.editorSelectedRanges
+            (textView as? EditorTextView)?.unfold(containing: selections)
+            model.selectionDidChange(selections)
             (textView as? EditorTextView)?.refreshHighlights(matchesCrossedBracket: !isRestoringSession)
             applyProofing()
             refreshSyntax()
@@ -683,8 +692,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             // correction: it can change which regions are protected anywhere in the document.
             let sourcePending = usesSharedAnalysis && !hasCurrentSource
             let dialectPending = usesSharedAnalysis && proofingDialect != dialect
-            let protected = dialectPending || proofingRangesWereDiscarded || textView.selectedRanges.contains {
-                let selection = $0.rangeValue
+            let protected = dialectPending || proofingRangesWereDiscarded || textView.editorSelectedRanges.contains { selection in
                 return MarkdownProofingContext.protectsEdit(selection, in: protectedProofingRanges)
                     || (sourcePending && (selection.length == 0
                         ? MarkdownProofingContext.isProtectedInParagraph(selection.location, of: source)
@@ -972,6 +980,18 @@ private final class EditorClipView: NSClipView {
 extension NSTextView {
     var editorSource: String { (self as? EditorTextView)?.sourceText ?? string }
 
+    var editorSelectedRanges: [NSRange] {
+        (self as? EditorTextView)?.selectionsWithCarets ?? selectedRanges.map(\.rangeValue)
+    }
+
+    func setEditorSelectedRanges(_ ranges: [NSRange], affinity: NSSelectionAffinity = .downstream) {
+        if let editor = self as? EditorTextView {
+            editor.applyEditorSelections(ranges, affinity: affinity)
+        } else if !ranges.isEmpty {
+            setSelectedRanges(ranges.map(NSValue.init(range:)), affinity: affinity, stillSelecting: false)
+        }
+    }
+
     /// 編集コマンドで文字列を書き換える。新しい文字は置き換える位置の属性を引き継ぎ、フォントだけを本文フォントにする。
     ///
     /// `NSTextStorage.replaceCharacters(in:with: String)` は、置換範囲の先頭の文字（範囲が空なら直前の文字）の
@@ -1109,9 +1129,24 @@ final class EditorTextView: NSTextView {
     private var pendingCharacterEdit: (range: NSRange, delta: Int)?
     fileprivate var approvedEdit: (range: NSRange, replacement: String)?
     fileprivate var pendingPaste: (raw: String, preserve: Bool)?
+    fileprivate var pendingMultipleEdit: (ranges: [NSRange], replacement: String, preservingNewlines: Bool)?
     private(set) var sourceRevision = 0
     private(set) var sourceReadCount = 0
     private let highlightPresentation = EditorHighlightPresentation()
+    // TextKit 1 accepts only one range if any insertion point has zero length.
+    fileprivate private(set) var selectionsWithCarets: [NSRange]?
+    private var upstreamCarets: Set<Int> = []
+    private var verticalCursorX: CGFloat?
+
+    private enum SelectionDragMode { case adding, rectangle }
+    private struct SelectionDrag {
+        let mode: SelectionDragMode
+        let anchor: NSPoint
+        let initialSelections: [NSRange]
+        let upstreamCarets: Set<Int>
+        var moved = false
+    }
+    private var selectionDrag: SelectionDrag?
 
     var pageGuideColumn: Int? {
         didSet { if oldValue != pageGuideColumn { needsDisplay = true } }
@@ -1298,6 +1333,7 @@ final class EditorTextView: NSTextView {
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         guard isEditable else { return }
+        collapseMultipleSelections()
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         refreshHighlights()
         refreshPlaceholderVisibility()
@@ -1393,7 +1429,79 @@ final class EditorTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         linkHover.cancel()
+        let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if isSelectable, !hasMarkedText(), modifiers == .command || modifiers == .option {
+            window?.makeFirstResponder(self)
+            selectionDrag = SelectionDrag(mode: modifiers == .command ? .adding : .rectangle,
+                anchor: convert(event.locationInWindow, from: nil), initialSelections: editorSelectedRanges,
+                upstreamCarets: effectiveUpstreamCarets)
+            return
+        }
+        if modifiers.isEmpty { collapseMultipleSelections() }
         super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard var drag = selectionDrag else { super.mouseDragged(with: event); return }
+        _ = autoscroll(with: event)
+        drag.moved = true
+        selectionDrag = drag
+        updateSelectionDrag(drag, to: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let drag = selectionDrag else { super.mouseUp(with: event); return }
+        selectionDrag = nil
+        if drag.moved {
+            updateSelectionDrag(drag, to: convert(event.locationInWindow, from: nil))
+            return
+        }
+        let insertion = insertion(at: drag.anchor)
+        switch drag.mode {
+        case .adding:
+            let ranges = MarkdownMultipleSelections.togglingCaret(at: insertion.location, in: drag.initialSelections)
+            applyEditorSelections(ranges, upstream: upstreamPositions(in: [insertion]).union(drag.upstreamCarets))
+        case .rectangle:
+            applyEditorSelections([insertion.range], upstream: upstreamPositions(in: [insertion]))
+        }
+    }
+
+    private func updateSelectionDrag(_ drag: SelectionDrag, to point: NSPoint) {
+        switch drag.mode {
+        case .adding:
+            let start = insertion(at: drag.anchor)
+            let end = insertion(at: point)
+            let range = NSRange(location: min(start.location, end.location), length: abs(start.location - end.location))
+            applyEditorSelections(MarkdownMultipleSelections.adding(range, to: drag.initialSelections),
+                                  upstream: upstreamPositions(in: [end]).union(drag.upstreamCarets))
+        case .rectangle:
+            let rectangle = rectangularSelections(from: drag.anchor, to: point)
+            applyEditorSelections(rectangle.ranges, upstream: rectangle.upstream)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if isSelectable, !hasMarkedText(), modifiers == [.control, .shift] {
+            switch event.specialKey {
+            case .upArrow: addVerticalCursor(direction: -1); return
+            case .downArrow: addVerticalCursor(direction: 1); return
+            default: break
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if !collapseMultipleSelections() { super.cancelOperation(sender) }
+    }
+
+    @discardableResult
+    private func collapseMultipleSelections() -> Bool {
+        let ranges = editorSelectedRanges
+        guard ranges.count > 1, let first = ranges.first else { return false }
+        applyEditorSelections([first], upstream: effectiveUpstreamCarets)
+        return true
     }
 
     static let collaborativeReadinessNotification = Notification.Name("MKTownEditor.editorReadyForCollaborativeText")
@@ -1471,11 +1579,17 @@ final class EditorTextView: NSTextView {
     }
 
     func unfold(containing selection: NSRange) {
+        unfold(containing: [selection])
+    }
+
+    func unfold(containing selections: [NSRange]) {
         let before = foldedPlans.count
         foldedPlans.removeAll { plan in
-            selection.length == 0
-                ? NSLocationInRange(selection.location, plan.hiddenRange)
-                : NSIntersectionRange(selection, plan.hiddenRange).length > 0
+            selections.contains { selection in
+                selection.length == 0
+                    ? NSLocationInRange(selection.location, plan.hiddenRange)
+                    : NSIntersectionRange(selection, plan.hiddenRange).length > 0
+            }
         }
         if foldedPlans.count != before { refreshFolds() }
     }
@@ -1535,16 +1649,38 @@ final class EditorTextView: NSTextView {
     }
 
     override func insertNewline(_ sender: Any?) {
+        if insertAtMultipleSelections("\n") { return }
         if commandModel?.continueListOrQuote() == true { return }
         super.insertNewline(sender)
     }
 
+    override func insertNewlineIgnoringFieldEditor(_ sender: Any?) {
+        if !insertAtMultipleSelections("\n") { super.insertNewlineIgnoringFieldEditor(sender) }
+    }
+
+    override func insertLineBreak(_ sender: Any?) {
+        if !insertAtMultipleSelections("\u{2028}") { super.insertLineBreak(sender) }
+    }
+
     override func insertTab(_ sender: Any?) {
+        if insertAtMultipleSelections("\t") { return }
         if commandModel?.advanceSnippetPlaceholder(backwards: false) == true { return }
         if commandModel?.expandSnippetTrigger() == true { return }
         if commandModel?.moveTableCell(backwards: false) == true { return }
         if commandModel?.changeIndentation(.indent, includesPlainText: true) == true { return }
         super.insertTab(sender)
+    }
+
+    override func insertTabIgnoringFieldEditor(_ sender: Any?) {
+        if !insertAtMultipleSelections("\t") { super.insertTabIgnoringFieldEditor(sender) }
+    }
+
+    override func insertSingleQuoteIgnoringSubstitution(_ sender: Any?) {
+        if !insertAtMultipleSelections("'") { super.insertSingleQuoteIgnoringSubstitution(sender) }
+    }
+
+    override func insertDoubleQuoteIgnoringSubstitution(_ sender: Any?) {
+        if !insertAtMultipleSelections("\"") { super.insertDoubleQuoteIgnoringSubstitution(sender) }
     }
 
     override func insertBacktab(_ sender: Any?) {
@@ -1557,14 +1693,157 @@ final class EditorTextView: NSTextView {
     private var firstPeriodSpace: (caret: Int, revision: Int, time: TimeInterval)?
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        if ranges != selectedRanges { firstPeriodSpace = nil }
+        let oldNative = selectedRanges
+        let oldCarets = selectionsWithCarets
+        selectionsWithCarets = nil
+        upstreamCarets.removeAll()
+        if ranges != oldNative || oldCarets != nil || affinity != selectionAffinity { verticalCursorX = nil }
+        if ranges != oldNative { firstPeriodSpace = nil }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        if oldCarets != nil { needsDisplay = true }
+    }
+
+    fileprivate func applyEditorSelections(_ ranges: [NSRange], affinity: NSSelectionAffinity = .downstream,
+                                            upstream: Set<Int> = []) {
+        let selections = MarkdownMultipleSelections.normalized(ranges)
+        guard let first = selections.first else { return }
+        var upstream = upstream.intersection(selections.lazy.filter { $0.length == 0 }.map(\.location))
+        if first.length == 0, affinity == .upstream { upstream.insert(first.location) }
+        guard selections != editorSelectedRanges || upstream != effectiveUpstreamCarets else { return }
+        let primaryAffinity: NSSelectionAffinity = first.length == 0 && upstream.contains(first.location)
+            ? .upstream : affinity
+        verticalCursorX = nil
+        firstPeriodSpace = nil
+        if selections.count > 1, selections.contains(where: { $0.length == 0 }) {
+            selectionsWithCarets = selections
+            upstreamCarets = upstream
+            super.setSelectedRanges([NSValue(range: first)], affinity: primaryAffinity, stillSelecting: false)
+        } else {
+            selectionsWithCarets = nil
+            upstreamCarets.removeAll()
+            super.setSelectedRanges(selections.map(NSValue.init(range:)), affinity: primaryAffinity, stillSelecting: false)
+        }
+        needsDisplay = true
+    }
+
+    private var effectiveUpstreamCarets: Set<Int> {
+        if selectionsWithCarets != nil { return upstreamCarets }
+        let range = selectedRange()
+        return range.length == 0 && selectionAffinity == .upstream ? [range.location] : []
+    }
+
+    private struct SelectionRow {
+        let rect: NSRect
+        let range: NSRange
+        var wraps = false
+    }
+
+    private struct SelectionInsertion {
+        let location: Int
+        let affinity: NSSelectionAffinity
+
+        var range: NSRange { NSRange(location: location, length: 0) }
+        var upstreamLocation: Int? { affinity == .upstream ? location : nil }
+    }
+
+    private func upstreamPositions(in insertions: [SelectionInsertion]) -> Set<Int> {
+        Set(insertions.compactMap(\.upstreamLocation))
+    }
+
+    private func selectionRow(atY y: CGFloat) -> SelectionRow? {
+        guard let layoutManager, let textContainer, let textStorage else { return nil }
+        let origin = textContainerOrigin
+        let point = NSPoint(x: textContainer.lineFragmentPadding, y: max(0, y - origin.y))
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+        let extra = layoutManager.extraLineFragmentRect
+        if layoutManager.extraLineFragmentTextContainer === textContainer,
+           !extra.isEmpty, point.y >= extra.minY {
+            return SelectionRow(rect: extra.offsetBy(dx: origin.x, dy: origin.y),
+                                range: NSRange(location: textStorage.length, length: 0))
+        }
+        guard layoutManager.isValidGlyphIndex(glyph) else { return nil }
+        var glyphRange = NSRange()
+        let rect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &glyphRange)
+        guard rect.height > 0 else { return nil }
+        var range = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        let end = NSMaxRange(range)
+        let source = textStorage.mutableString
+        let endsWithNewline = range.length > 0 && Self.isRowBreak(source.character(at: end - 1))
+        // The next row starts after the newline. Dragging beyond the right edge must not select it.
+        if endsWithNewline {
+            range.length -= 1
+            if range.length > 0, source.character(at: end - 1) == 10, source.character(at: end - 2) == 13 {
+                range.length -= 1
+            }
+        }
+        return SelectionRow(rect: rect.offsetBy(dx: origin.x, dy: origin.y), range: range,
+                            wraps: !endsWithNewline && end < source.length)
+    }
+
+    private static func isRowBreak(_ unit: unichar) -> Bool {
+        Unicode.Scalar(unit).map(CharacterSet.newlines.contains) ?? false
+    }
+
+    private func insertion(at point: NSPoint) -> SelectionInsertion {
+        guard let row = selectionRow(atY: point.y) else {
+            return SelectionInsertion(location: characterIndexForInsertion(at: point), affinity: .downstream)
+        }
+        return insertion(atX: point.x, in: row)
+    }
+
+    private func insertion(atX x: CGFloat, in row: SelectionRow) -> SelectionInsertion {
+        let end = NSMaxRange(row.range)
+        let index = characterIndexForInsertion(at: NSPoint(x: x, y: row.rect.midY))
+        let location = min(max(row.range.location, index), end)
+        return SelectionInsertion(location: location, affinity: row.wraps && location == end ? .upstream : .downstream)
+    }
+
+    private func rectangularSelections(from anchor: NSPoint, to point: NSPoint) -> (ranges: [NSRange], upstream: Set<Int>) {
+        guard var row = selectionRow(atY: min(anchor.y, point.y)),
+              let last = selectionRow(atY: max(anchor.y, point.y)) else { return ([], []) }
+        var ranges: [NSRange] = []
+        var upstream: Set<Int> = []
+        while true {
+            let start = insertion(atX: anchor.x, in: row)
+            let end = insertion(atX: point.x, in: row)
+            ranges.append(NSRange(location: min(start.location, end.location), length: abs(start.location - end.location)))
+            if start.location == end.location, let location = end.upstreamLocation { upstream.insert(location) }
+            guard row.rect.minY < last.rect.minY,
+                  let next = selectionRow(atY: row.rect.maxY), next.rect.minY > row.rect.minY else { break }
+            row = next
+        }
+        return (ranges, upstream)
+    }
+
+    private func addVerticalCursor(direction: Int) {
+        let ranges = editorSelectedRanges
+        guard let edge = direction < 0 ? ranges.first : ranges.last else { return }
+        let location = direction < 0 ? edge.location : NSMaxRange(edge)
+        guard let caret = caretRect(at: location, affinity: caretAffinity(at: location)) else { return }
+        let x = verticalCursorX ?? caret.minX
+        guard let next = verticalCursorTarget(from: caret, x: x, direction: direction), next.location != location else { return }
+        applyEditorSelections(MarkdownMultipleSelections.adding(next.range, to: ranges),
+                              upstream: upstreamPositions(in: [next]).union(effectiveUpstreamCarets))
+        verticalCursorX = x
+        if let rect = caretRect(at: next.location, affinity: next.affinity) {
+            scrollToVisible(rect.insetBy(dx: -1, dy: 0))
+        }
+    }
+
+    private func verticalCursorTarget(from caret: NSRect, x: CGFloat, direction: Int) -> SelectionInsertion? {
+        guard let row = selectionRow(atY: caret.midY),
+              let target = selectionRow(atY: direction < 0 ? row.rect.minY - 0.5 : row.rect.maxY),
+              row.rect.minY != target.rect.minY else { return nil }
+        return insertion(atX: x, in: target)
     }
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
         let firstSpace = firstPeriodSpace
         firstPeriodSpace = nil
         guard isEditable else { return }
+        if replacementRange.location == NSNotFound,
+           let value = (insertString as? String) ?? (insertString as? NSAttributedString)?.string,
+           insertAtMultipleSelections(value) { return }
         if insertString as? String == " ", replacementRange.location == NSNotFound,
            let coordinator = delegate as? MarkdownTextEditor.Coordinator,
            coordinator.proofing.insertsPeriodOnDoubleSpace, !hasMarkedText(),
@@ -1597,6 +1876,254 @@ final class EditorTextView: NSTextView {
         if let typed = insertString as? String,
            commandModel?.completeSymbol(typed, replacementRange: replacementRange) == true { return }
         super.insertText(insertString, replacementRange: replacementRange)
+    }
+
+    private var rangesForMultipleEdit: [NSRange]? {
+        let ranges = editorSelectedRanges
+        return isEditable && !hasMarkedText() && ranges.count > 1 ? ranges : nil
+    }
+
+    private func insertAtMultipleSelections(_ value: String) -> Bool {
+        guard let ranges = rangesForMultipleEdit else { return false }
+        replaceMultipleSelections(in: ranges, with: value)
+        return true
+    }
+
+    @discardableResult
+    private func replaceMultipleSelections(in proposed: [NSRange], with raw: String,
+                                           preservingNewlines: Bool = false) -> Bool {
+        guard let storage = textStorage else { return false }
+        let ranges = MarkdownMultipleSelections.normalized(proposed)
+        let value = MarkdownTextFormat.normalizedText(raw)
+        let replaced = ranges.filter { $0.length > 0 || !value.isEmpty }
+        guard !replaced.isEmpty else { return false }
+        breakUndoCoalescing()
+        guard shouldChangeText(inRanges: replaced.map(NSValue.init(range:)),
+                               replacementStrings: Array(repeating: value, count: replaced.count)) else { return false }
+        approvedEdit = nil
+        pendingCharacterEdit = nil
+        pendingMultipleEdit = (replaced, raw, preservingNewlines)
+        defer { pendingMultipleEdit = nil }
+        storage.beginEditing()
+        for range in replaced.reversed() { replaceEditorCharacters(in: range, with: value) }
+        storage.endEditing()
+        var offset = 0
+        let length = value.utf16.count
+        let carets = ranges.map { range in
+            let caret = NSRange(location: range.location + offset + length, length: 0)
+            offset += length - range.length
+            return caret
+        }
+        setEditorSelectedRanges(carets)
+        didChangeText()
+        breakUndoCoalescing()
+        return true
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        if !deleteAtMultipleSelections(forward: false) { super.deleteBackward(sender) }
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if !deleteAtMultipleSelections(forward: true) { super.deleteForward(sender) }
+    }
+
+    override func deleteWordBackward(_ sender: Any?) {
+        if !deleteAtMultipleSelections(forward: false, byWord: true) { super.deleteWordBackward(sender) }
+    }
+
+    override func deleteWordForward(_ sender: Any?) {
+        if !deleteAtMultipleSelections(forward: true, byWord: true) { super.deleteWordForward(sender) }
+    }
+
+    override func deleteToBeginningOfLine(_ sender: Any?) {
+        if !deleteAtMultipleSelections(endingAt: { location, _ in self.lineEdge(from: location, forward: false) }) {
+            super.deleteToBeginningOfLine(sender)
+        }
+    }
+
+    override func deleteToEndOfLine(_ sender: Any?) {
+        if !deleteAtMultipleSelections(endingAt: { location, _ in self.lineEdge(from: location, forward: true) }) {
+            super.deleteToEndOfLine(sender)
+        }
+    }
+
+    override func deleteToBeginningOfParagraph(_ sender: Any?) {
+        if !deleteAtMultipleSelections(endingAt: { location, source in
+            source.paragraphRange(for: NSRange(location: location, length: 0)).location
+        }) { super.deleteToBeginningOfParagraph(sender) }
+    }
+
+    override func deleteToEndOfParagraph(_ sender: Any?) {
+        if !deleteAtMultipleSelections(endingAt: { location, source in
+            var end = 0
+            var contentsEnd = 0
+            source.getParagraphStart(nil, end: &end, contentsEnd: &contentsEnd,
+                                     for: NSRange(location: location, length: 0))
+            return location < contentsEnd ? contentsEnd : end
+        }) { super.deleteToEndOfParagraph(sender) }
+    }
+
+    override func delete(_ sender: Any?) {
+        guard let ranges = rangesForMultipleEdit else { return super.delete(sender) }
+        replaceMultipleSelections(in: ranges, with: "")
+    }
+
+    private func deleteAtMultipleSelections(forward: Bool, byWord: Bool = false) -> Bool {
+        deleteAtMultipleSelections { location, source in
+            horizontalCursorLocation(from: location, forward: forward, byWord: byWord, source: source)
+        }
+    }
+
+    private func deleteAtMultipleSelections(endingAt locationFor: (Int, NSString) -> Int) -> Bool {
+        guard let ranges = rangesForMultipleEdit else { return false }
+        let source = sourceText as NSString
+        let deletions = ranges.map { range in
+            guard range.length == 0 else { return range }
+            let index = locationFor(range.location, source)
+            return NSRange(location: min(range.location, index), length: abs(index - range.location))
+        }
+        replaceMultipleSelections(in: deletions, with: "")
+        return true
+    }
+
+    override func moveLeft(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: false) { super.moveLeft(sender) }
+    }
+
+    override func moveRight(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: true) { super.moveRight(sender) }
+    }
+
+    override func moveBackward(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: false) { super.moveBackward(sender) }
+    }
+
+    override func moveForward(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: true) { super.moveForward(sender) }
+    }
+
+    override func moveWordLeft(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: false, byWord: true) { super.moveWordLeft(sender) }
+    }
+
+    override func moveWordRight(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: true, byWord: true) { super.moveWordRight(sender) }
+    }
+
+    override func moveWordBackward(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: false, byWord: true) { super.moveWordBackward(sender) }
+    }
+
+    override func moveWordForward(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: true, byWord: true) { super.moveWordForward(sender) }
+    }
+
+    override func moveUp(_ sender: Any?) {
+        if !moveMultipleSelectionsVertically(direction: -1) { super.moveUp(sender) }
+    }
+
+    override func moveDown(_ sender: Any?) {
+        if !moveMultipleSelectionsVertically(direction: 1) { super.moveDown(sender) }
+    }
+
+    override func moveToBeginningOfLine(_ sender: Any?) {
+        if !moveMultipleSelectionsToLineEdge(forward: false) { super.moveToBeginningOfLine(sender) }
+    }
+
+    override func moveToEndOfLine(_ sender: Any?) {
+        if !moveMultipleSelectionsToLineEdge(forward: true) { super.moveToEndOfLine(sender) }
+    }
+
+    override func moveToLeftEndOfLine(_ sender: Any?) {
+        if !moveMultipleSelectionsToLineEdge(forward: false) { super.moveToLeftEndOfLine(sender) }
+    }
+
+    override func moveToRightEndOfLine(_ sender: Any?) {
+        if !moveMultipleSelectionsToLineEdge(forward: true) { super.moveToRightEndOfLine(sender) }
+    }
+
+    override func moveToBeginningOfParagraph(_ sender: Any?) {
+        if !moveMultipleSelectionsToParagraphEdge(forward: false) { super.moveToBeginningOfParagraph(sender) }
+    }
+
+    override func moveToEndOfParagraph(_ sender: Any?) {
+        if !moveMultipleSelectionsToParagraphEdge(forward: true) { super.moveToEndOfParagraph(sender) }
+    }
+
+    private func moveMultipleSelectionsHorizontally(forward: Bool, byWord: Bool = false) -> Bool {
+        let ranges = editorSelectedRanges
+        guard !hasMarkedText(), ranges.count > 1 else { return false }
+        let source = sourceText as NSString
+        setEditorSelectedRanges(ranges.map { range in
+            let edge = forward ? NSMaxRange(range) : range.location
+            let location = range.length > 0 && !byWord ? edge
+                : horizontalCursorLocation(from: edge, forward: forward, byWord: byWord, source: source)
+            return NSRange(location: location, length: 0)
+        })
+        scrollRangeToVisible(selectedRange())
+        return true
+    }
+
+    private func moveMultipleSelectionsVertically(direction: Int) -> Bool {
+        let ranges = editorSelectedRanges
+        guard !hasMarkedText(), ranges.count > 1 else { return false }
+        let targets = ranges.map { range in
+            let edge = direction < 0 ? range.location : NSMaxRange(range)
+            let affinity = caretAffinity(at: edge)
+            if let caret = caretRect(at: edge, affinity: affinity),
+               let target = verticalCursorTarget(from: caret, x: caret.minX, direction: direction) {
+                return target
+            }
+            return SelectionInsertion(location: edge, affinity: affinity)
+        }
+        applyEditorSelections(targets.map(\.range), upstream: upstreamPositions(in: targets))
+        scrollRangeToVisible(selectedRange())
+        return true
+    }
+
+    private func moveMultipleSelectionsToLineEdge(forward: Bool) -> Bool {
+        moveMultipleSelections(forward: forward) { lineEdgeInsertion(from: $0, forward: forward) }
+    }
+
+    private func moveMultipleSelectionsToParagraphEdge(forward: Bool) -> Bool {
+        guard let source = textStorage?.mutableString else { return false }
+        return moveMultipleSelections(forward: forward) { location in
+            var start = 0
+            var contentsEnd = 0
+            source.getParagraphStart(&start, end: nil, contentsEnd: &contentsEnd,
+                                     for: NSRange(location: location, length: 0))
+            return SelectionInsertion(location: forward ? contentsEnd : start, affinity: .downstream)
+        }
+    }
+
+    private func moveMultipleSelections(forward: Bool, to insertion: (Int) -> SelectionInsertion) -> Bool {
+        let ranges = editorSelectedRanges
+        guard !hasMarkedText(), ranges.count > 1 else { return false }
+        let targets = ranges.map { insertion(forward ? NSMaxRange($0) : $0.location) }
+        applyEditorSelections(targets.map(\.range), upstream: upstreamPositions(in: targets))
+        scrollRangeToVisible(selectedRange())
+        return true
+    }
+
+    private func lineEdge(from location: Int, forward: Bool) -> Int {
+        lineEdgeInsertion(from: location, forward: forward).location
+    }
+
+    private func lineEdgeInsertion(from location: Int, forward: Bool) -> SelectionInsertion {
+        let affinity = caretAffinity(at: location)
+        guard let caret = caretRect(at: location, affinity: affinity), let row = selectionRow(atY: caret.midY) else {
+            return SelectionInsertion(location: location, affinity: affinity)
+        }
+        return SelectionInsertion(location: forward ? NSMaxRange(row.range) : row.range.location,
+                                  affinity: forward && row.wraps ? .upstream : .downstream)
+    }
+
+    private func horizontalCursorLocation(from location: Int, forward: Bool, byWord: Bool, source: NSString) -> Int {
+        guard forward ? location < source.length : location > 0 else { return location }
+        if byWord, let storage = textStorage { return storage.nextWord(from: location, forward: forward) }
+        let range = source.rangeOfComposedCharacterSequence(at: forward ? location : location - 1)
+        return forward ? NSMaxRange(range) : range.location
     }
 
     override func smartDeleteRange(forProposedRange proposedCharRange: NSRange) -> NSRange {
@@ -1648,7 +2175,11 @@ final class EditorTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
-        guard !hasMarkedText(), selectedRanges.count == 1 else {
+        if let ranges = rangesForMultipleEdit, let raw = imagePasteboard.string(forType: .string) {
+            replaceMultipleSelections(in: ranges, with: raw)
+            return
+        }
+        guard !hasMarkedText(), editorSelectedRanges.count == 1 else {
             super.paste(sender)
             return
         }
@@ -1673,7 +2204,8 @@ final class EditorTextView: NSTextView {
         guard type == .string, let raw = pboard.string(forType: type) else {
             return super.readSelection(from: pboard, type: type)
         }
-        if !hasMarkedText(), selectedRanges.count == 1, raw.utf8.contains(13) || raw.utf8.contains(10) {
+        if let ranges = rangesForMultipleEdit { return replaceMultipleSelections(in: ranges, with: raw) }
+        if !hasMarkedText(), raw.utf8.contains(13) || raw.utf8.contains(10) {
             return pasteText(raw, from: pboard, preservingNewlines: false)
         }
         guard raw.utf8.contains(13) else { return super.readSelection(from: pboard, type: type) }
@@ -1687,8 +2219,12 @@ final class EditorTextView: NSTextView {
     }
 
     func pastePreservingNewlines() {
-        guard isEditable, !hasMarkedText(), selectedRanges.count == 1,
+        guard isEditable, !hasMarkedText(),
               let raw = imagePasteboard.string(forType: .string) else { return }
+        if let ranges = rangesForMultipleEdit {
+            replaceMultipleSelections(in: ranges, with: raw, preservingNewlines: true)
+            return
+        }
         pasteText(raw, from: imagePasteboard, preservingNewlines: true)
     }
 
@@ -1776,6 +2312,17 @@ final class EditorTextView: NSTextView {
         super.draw(dirtyRect)
         drawPlaceholder()
         drawInvisibles(in: dirtyRect)
+        if window?.firstResponder === self, window?.isKeyWindow == true,
+           let selectionsWithCarets, let visible = selectionLocations(in: dirtyRect) {
+            insertionPointColor.setFill()
+            let width = 1 / (window?.backingScaleFactor ?? 1)
+            for range in selectionsWithCarets.dropFirst() where range.length == 0 && visible.contains(range.location) {
+                if var caret = caretRect(at: range.location, affinity: caretAffinity(at: range.location)) {
+                    caret.size.width = width
+                    caret.intersection(dirtyRect).fill()
+                }
+            }
+        }
         guard let imageDropLocation,
               let indicator = imageDropIndicatorRect(at: imageDropLocation),
               indicator.intersects(dirtyRect) else { return }
@@ -1785,6 +2332,7 @@ final class EditorTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawAdditionalSelectionOutlines(in: rect)
         if let x = pageGuideX, let color = textColor {
             let scale = window?.backingScaleFactor ?? 1
             let guide = NSRect(x: (x * scale).rounded() / scale, y: rect.minY,
@@ -1822,6 +2370,38 @@ final class EditorTextView: NSTextView {
                 let frame = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.5, dy: 0.5)
                 guard frame.width > 0, frame.height > 0 else { return }
                 NSBezierPath(roundedRect: frame, xRadius: 2, yRadius: 2).stroke()
+            }
+        }
+    }
+
+    private func selectionLocations(in rect: NSRect) -> ClosedRange<Int>? {
+        guard let first = selectionRow(atY: rect.minY), let last = selectionRow(atY: rect.maxY),
+              first.range.location <= NSMaxRange(last.range) else { return nil }
+        return first.range.location...NSMaxRange(last.range)
+    }
+
+    private func drawAdditionalSelectionOutlines(in dirtyRect: NSRect) {
+        guard let selectionsWithCarets, let layoutManager, let textContainer,
+              let locations = selectionLocations(in: dirtyRect) else { return }
+        let visible = NSRange(location: locations.lowerBound, length: locations.upperBound - locations.lowerBound)
+        let active = window?.firstResponder === self && window?.isKeyWindow == true
+        let color = active ? selectedTextAttributes[.backgroundColor] as? NSColor ?? .selectedTextBackgroundColor
+            : .unemphasizedSelectedTextBackgroundColor
+        // TextKit only supplies the selected foreground for the native selection. An outline
+        // leaves syntax colors readable when the theme's selection fill requires a different foreground.
+        EditorThemePalette.readable(color, on: backgroundColor).setStroke()
+        let origin = textContainerOrigin
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(rect: dirtyRect).addClip()
+        for range in selectionsWithCarets.dropFirst() {
+            let intersection = NSIntersectionRange(range, visible)
+            guard intersection.length > 0 else { continue }
+            let glyphs = layoutManager.glyphRange(forCharacterRange: intersection, actualCharacterRange: nil)
+            layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs,
+                in: textContainer) { rect, _ in
+                let outline = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.5, dy: 0.5)
+                if !outline.isEmpty { NSBezierPath(rect: outline).stroke() }
             }
         }
     }
@@ -1909,13 +2489,48 @@ final class EditorTextView: NSTextView {
     }
 
     func imageDropIndicatorRect(at location: Int) -> NSRect? {
-        guard let window, location >= 0,
-              location <= (sourceText as NSString).length else { return nil }
+        guard let caret = caretRect(at: location) else { return nil }
+        return NSRect(x: caret.minX, y: caret.minY, width: 2, height: max(caret.height, font?.pointSize ?? 13))
+    }
+
+    private func caretAffinity(at location: Int) -> NSSelectionAffinity {
+        if selectionsWithCarets == nil { return selectionAffinity }
+        return upstreamCarets.contains(location) ? .upstream : .downstream
+    }
+
+    private func caretRect(at location: Int, affinity: NSSelectionAffinity? = nil) -> NSRect? {
+        guard let window, let layoutManager, let textContainer, let textStorage,
+              (0...textStorage.length).contains(location) else { return nil }
+        if location == textStorage.length {
+            layoutManager.ensureLayout(for: textContainer)
+            if layoutManager.extraLineFragmentTextContainer === textContainer {
+                let extra = layoutManager.extraLineFragmentUsedRect
+                let origin = textContainerOrigin
+                return NSRect(x: origin.x + extra.midX, y: origin.y + extra.minY, width: 0, height: extra.height)
+            }
+        }
         let screen = firstRect(forCharacterRange: NSRange(location: location, length: 0),
                                actualRange: nil)
-        let local = convert(window.convertFromScreen(screen), from: nil)
-        return NSRect(x: local.minX, y: local.minY, width: 2,
-                      height: max(local.height, font?.pointSize ?? 13))
+        let nativeRect = convert(window.convertFromScreen(screen), from: nil)
+        guard let affinity, affinity != selectionAffinity, location > 0, location < textStorage.length,
+              !Self.isRowBreak(textStorage.mutableString.character(at: location - 1)) else { return nativeRect }
+        let character = affinity == .upstream ? location - 1 : location
+        let glyph = layoutManager.glyphIndexForCharacter(at: character)
+        let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let row = fragment.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        guard !row.contains(NSPoint(x: row.midX, y: nativeRect.midY)) else { return nativeRect }
+
+        // A soft-wrap offset has two positions. TextKit's input-client rectangle uses the
+        // primary selection's affinity, so look up the desired fragment for a secondary caret.
+        let count = layoutManager.getLineFragmentInsertionPoints(forCharacterAt: character, alternatePositions: false,
+            inDisplayOrder: false, positions: nil, characterIndexes: nil)
+        guard count > 0 else { return nativeRect }
+        var positions = [CGFloat](repeating: 0, count: count)
+        var indexes = [Int](repeating: 0, count: count)
+        layoutManager.getLineFragmentInsertionPoints(forCharacterAt: character, alternatePositions: false,
+            inDisplayOrder: false, positions: &positions, characterIndexes: &indexes)
+        guard let index = indexes.firstIndex(of: location) else { return nativeRect }
+        return NSRect(x: row.minX + positions[index], y: row.minY, width: 0, height: row.height)
     }
 
     func dropInsertionLocation(for windowPoint: NSPoint) -> Int {
