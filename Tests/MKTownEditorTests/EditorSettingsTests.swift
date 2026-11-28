@@ -759,6 +759,61 @@ final class EditorSettingsTests: XCTestCase {
         XCTAssertEqual(restored.textStyle(for: nil).tabWidth, 6)
     }
 
+    func testEditorDisplayPreferencesUseDefaultsForOlderSettingsAndPersistChanges() {
+        let defaults = isolatedDefaults()
+        defaults.set(Data("""
+            {"app":{"defaultMode":"split","fontSize":17,"lineSpacing":3,"wrapsLines":true},
+             "folders":{},"documents":{}}
+            """.utf8), forKey: "MKTownEditor.editorSettings.v1")
+        let store = EditorSettingsStore(defaults: defaults, prunesMissingDocuments: false, appearance: .light)
+        let defaultsForLayout = store.layoutOptions()
+        XCTAssertEqual(store.app.fontSize, 17)
+        XCTAssertFalse(defaultsForLayout.showsPageGuide)
+        XCTAssertEqual(defaultsForLayout.pageGuideColumn, 80)
+        XCTAssertFalse(defaultsForLayout.indentsWrappedLines)
+        XCTAssertEqual(defaultsForLayout.wrappedLineIndent, 0)
+        XCTAssertFalse(defaultsForLayout.scrollsPastEnd)
+        XCTAssertEqual(defaultsForLayout.scrollPastEndPercentage, 50)
+
+        var settings = store.app
+        settings.showsPageGuide = true
+        settings.pageGuideColumn = 72
+        settings.indentsWrappedLines = true
+        settings.wrappedLineIndent = 4
+        settings.scrollsPastEnd = true
+        settings.scrollPastEndPercentage = 75
+        store.setAppSettings(settings)
+
+        let restored = EditorSettingsStore(defaults: defaults, prunesMissingDocuments: false, appearance: .light)
+        XCTAssertEqual(restored.layoutOptions(), EditorLayoutOptions(showsPageGuide: true, pageGuideColumn: 72,
+            indentsWrappedLines: true, wrappedLineIndent: 4, scrollsPastEnd: true, scrollPastEndPercentage: 75))
+        XCTAssertEqual(restored.app.fontSize, 17)
+    }
+
+    func testEditorDisplayPreferencesConstrainLoadedAndSubmittedValues() {
+        let defaults = isolatedDefaults()
+        defaults.set(Data("""
+            {"app":{"defaultMode":"split","fontSize":17,"lineSpacing":3,"wrapsLines":true,
+                    "pageGuideColumn":-100,"wrappedLineIndent":-10,"scrollPastEndPercentage":0},
+             "folders":{},"documents":{}}
+            """.utf8), forKey: "MKTownEditor.editorSettings.v1")
+        let store = EditorSettingsStore(defaults: defaults, prunesMissingDocuments: false, appearance: .light)
+        XCTAssertEqual(store.layoutOptions().pageGuideColumn, 1)
+        XCTAssertEqual(store.layoutOptions().wrappedLineIndent, 0)
+        XCTAssertEqual(store.layoutOptions().scrollPastEndPercentage, 1)
+
+        var settings = store.app
+        settings.pageGuideColumn = .max
+        settings.wrappedLineIndent = .max
+        settings.scrollPastEndPercentage = .max
+        store.setAppSettings(settings)
+
+        let restored = EditorSettingsStore(defaults: defaults, prunesMissingDocuments: false, appearance: .light)
+        XCTAssertEqual(restored.app.pageGuideColumn, 500)
+        XCTAssertEqual(restored.app.wrappedLineIndent, 16)
+        XCTAssertEqual(restored.app.scrollPastEndPercentage, 100)
+    }
+
     func testTableTabPreferencePersists() {
         let defaults = isolatedDefaults()
         let store = EditorSettingsStore(defaults: defaults)

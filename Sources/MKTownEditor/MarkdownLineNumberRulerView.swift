@@ -51,6 +51,10 @@ struct MarkdownLineNumberIndex {
         return low
     }
 
+    func start(containing location: Int) -> Int {
+        starts[max(0, upperBound(location) - 1)]
+    }
+
     func number(atFragmentStart location: Int) -> Int? {
         var low = 0
         var high = starts.count

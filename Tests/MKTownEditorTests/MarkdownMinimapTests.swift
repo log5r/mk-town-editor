@@ -16,6 +16,34 @@ final class MarkdownMinimapTests: XCTestCase {
         XCTAssertEqual(plan.location(at: -1), 0)
     }
 
+    func testViewportUsesTheSameLogicalLinesAsNavigation() throws {
+        let source = "first\r\n    " + String(repeating: "🙂", count: 80) + "\r\nthird\nlast"
+        let plan = try XCTUnwrap(MarkdownMinimapPlan.make(source: source))
+        let wrappedLine = plan.location(at: 0.25)
+        let thirdLine = plan.location(at: 0.5)
+
+        XCTAssertEqual(plan.visibleFractions(for: (wrappedLine + 40)...(wrappedLine + 100)), 0.25...0.5)
+        XCTAssertEqual(plan.visibleFractions(for: (wrappedLine + 100)...thirdLine), 0.25...0.75)
+        XCTAssertEqual(plan.visibleFractions(for: plan.sourceLength...plan.sourceLength), 0.75...1)
+    }
+
+    func testViewportAtTrailingEmptyLineIncludesThatLine() throws {
+        let plan = try XCTUnwrap(MarkdownMinimapPlan.make(source: "one\r\ntwo\n"))
+        XCTAssertEqual(plan.location(at: 1), plan.sourceLength)
+        XCTAssertEqual(plan.visibleFractions(for: plan.sourceLength...plan.sourceLength), (2.0 / 3)...1)
+    }
+
+    func testAccessibilityAdjustmentMovesAtLeastOneLogicalLineInShortDocuments() throws {
+        let plan = try XCTUnwrap(MarkdownMinimapPlan.make(source: "一\r\n🙂 two\n"))
+        let second = plan.location(at: 0.5)
+        XCTAssertEqual(plan.adjustedLocation(from: 0, increment: true), second)
+        XCTAssertEqual(plan.adjustedLocation(from: second + 2, increment: true), plan.sourceLength)
+        XCTAssertEqual(plan.adjustedLocation(from: plan.sourceLength, increment: false), second)
+        XCTAssertEqual(plan.adjustedLocation(from: second + 2, increment: false), 0)
+        XCTAssertEqual(plan.adjustedLocation(from: 0, increment: false), 0)
+        XCTAssertEqual(plan.adjustedLocation(from: plan.sourceLength, increment: true), plan.sourceLength)
+    }
+
     @MainActor
     func testNormalizationInvalidatesOldMinimapNavigationOffsets() async throws {
         let store = MarkdownMinimapStore()
@@ -60,5 +88,41 @@ final class MarkdownMinimapViewportTests: XCTestCase {
         model.scrollDidChange(NSPoint(x: 0, y: 200), in: scrollView)
         XCTAssertEqual(model.viewport.topFraction, 0.2, accuracy: 0.02)
         XCTAssertEqual(model.viewport.visibleFraction, 0.2, accuracy: 0.02)
+    }
+
+    func testViewportPublishesChangedSourceLocationsAtTheSameScrollPosition() {
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        scrollView.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 1000))
+        let model = MarkdownEditorModel()
+        let origin = NSPoint(x: 0, y: 200)
+
+        model.scrollDidChange(origin, in: scrollView, sourceLocations: 15...30)
+        model.scrollDidChange(origin, in: scrollView, sourceLocations: 12...25)
+        model.scrollDidChange(NSPoint(x: 0, y: 250), in: scrollView)
+
+        XCTAssertEqual(model.viewport.sourceLocations, 12...25)
+        XCTAssertEqual(model.viewport.topFraction, 0.25, accuracy: 0.02)
+        XCTAssertEqual(model.scrollOrigin.y, 250)
+    }
+
+    func testScrollingToTrailingEmptyLineKeepsSelectionAndUsesItsOwnFragment() throws {
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let editor = EditorTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 600))
+        editor.string = String(repeating: "line\n", count: 12)
+        scrollView.documentView = editor
+        let manager = try XCTUnwrap(editor.layoutManager)
+        manager.ensureLayout(for: try XCTUnwrap(editor.textContainer))
+        let fragment = manager.extraLineFragmentRect
+        XCTAssertFalse(fragment.isEmpty)
+        let model = MarkdownEditorModel()
+        model.connect(editor)
+        let selection = NSRange(location: 0, length: 2)
+        editor.setSelectedRange(selection)
+
+        model.scrollToTop(sourceLocation: editor.string.utf16.count)
+
+        XCTAssertEqual(scrollView.contentView.bounds.minY, editor.textContainerOrigin.y + fragment.minY,
+                       accuracy: 1)
+        XCTAssertEqual(editor.selectedRange(), selection)
     }
 }

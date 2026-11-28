@@ -4864,6 +4864,26 @@
         }
       }
     },
+    "文末より先へスクロール" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scroll past end of document"
+          }
+        }
+      }
+    },
+    "文末の余白（画面の高さに対する%）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Space past end (% of editor height)"
+          }
+        }
+      }
+    },
     "ダウンロードを開始" : {
       "localizations" : {
         "en" : {
@@ -11294,6 +11314,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Wrap lines"
+          }
+        }
+      }
+    },
+    "折り返し行を字下げ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indent wrapped lines"
+          }
+        }
+      }
+    },
+    "折り返し行の追加字下げ（桁）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extra wrapped-line indent (columns)"
+          }
+        }
+      }
+    },
+    "ページガイドを表示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show page guide"
+          }
+        }
+      }
+    },
+    "ページガイドの位置（桁）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Page guide position (columns)"
           }
         }
       }

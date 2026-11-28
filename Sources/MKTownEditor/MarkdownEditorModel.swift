@@ -20,6 +20,13 @@ struct EditorLineSortDraft: Identifiable {
 struct EditorViewport: Equatable {
     let topFraction: Double
     let visibleFraction: Double
+    let sourceLocations: ClosedRange<Int>?
+
+    init(topFraction: Double, visibleFraction: Double, sourceLocations: ClosedRange<Int>? = nil) {
+        self.topFraction = topFraction
+        self.visibleFraction = visibleFraction
+        self.sourceLocations = sourceLocations
+    }
 }
 
 /// エディタの表示位置。スクロールのたびに変わるため、エディタモデル本体とは別に公開し、
@@ -318,14 +325,18 @@ final class MarkdownEditorModel: ObservableObject {
         transitionSelections = textView.selectedRanges.map(\.rangeValue)
     }
 
-    func scrollDidChange(_ origin: NSPoint, in scrollView: NSScrollView) {
+    func scrollDidChange(_ origin: NSPoint, in scrollView: NSScrollView,
+                         sourceLocations: ClosedRange<Int>? = nil) {
         scrollOrigin = origin
         let visible = max(1, scrollView.contentView.bounds.height)
-        let document = max(visible, scrollView.documentView?.bounds.height ?? visible)
+        let document = max(visible, scrollView.contentView.documentRect.height)
+        let previous = viewport
         let next = EditorViewport(topFraction: Double(min(1, max(0, origin.y / document))),
-                                  visibleFraction: Double(min(1, visible / document)))
-        if abs(next.topFraction - viewport.topFraction) >= 0.001 ||
-            abs(next.visibleFraction - viewport.visibleFraction) >= 0.001 {
+                                  visibleFraction: Double(min(1, visible / document)),
+                                  sourceLocations: sourceLocations ?? previous.sourceLocations)
+        if abs(next.topFraction - previous.topFraction) >= 0.001 ||
+            abs(next.visibleFraction - previous.visibleFraction) >= 0.001 ||
+            next.sourceLocations != previous.sourceLocations {
             viewportState.update(next)
         }
     }
@@ -525,16 +536,18 @@ final class MarkdownEditorModel: ObservableObject {
     func scrollToTop(sourceLocation: Int) {
         guard let textView, let scrollView = textView.enclosingScrollView,
               let layoutManager = textView.layoutManager,
-              textView.textContainer != nil,
-              layoutManager.numberOfGlyphs > 0 else { return }
-        let length = (textView.editorSource as NSString).length
-        let location = min(max(sourceLocation, 0), max(length - 1, 0))
-        let glyph = min(layoutManager.glyphIndexForCharacter(at: location),
-                        layoutManager.numberOfGlyphs - 1)
-        let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+              let container = textView.textContainer,
+              let length = textView.textStorage?.length, length > 0 else { return }
+        let location = min(max(sourceLocation, 0), length)
+        let glyph = layoutManager.glyphIndexForCharacter(at: min(location, length - 1))
+        var line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        if location == length, layoutManager.extraLineFragmentTextContainer === container,
+           !layoutManager.extraLineFragmentRect.isEmpty {
+            line = layoutManager.extraLineFragmentRect
+        }
         let clipView = scrollView.contentView
         let y = max(0, line.minY + textView.textContainerOrigin.y)
-        clipView.scroll(to: NSPoint(x: clipView.bounds.origin.x, y: y))
+        clipView.scroll(to: NSPoint(x: clipView.bounds.minX, y: y))
         scrollView.reflectScrolledClipView(clipView)
     }
 

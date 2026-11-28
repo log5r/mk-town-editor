@@ -166,11 +166,14 @@ struct EditorPreferencesView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("行番号を表示", isOn: binding(\.showsLineNumbers, default: true))
                 Toggle("行を折り返す", isOn: binding(\.wrapsLines))
+                wrappedLineIndentControls
                 Toggle("不可視文字を表示", isOn: binding(\.showsInvisibleCharacters, default: false))
                 Toggle("インデントガイドを表示", isOn: binding(\.showsIndentGuides, default: false))
                 Toggle("ミニマップを表示", isOn: binding(\.showsMinimap, default: false))
                 Toggle("編集中以外のMarkdown記号を控えめに表示", isOn: binding(\.usesInlineLivePresentation, default: false))
+                pageGuideControls
                 Toggle("タイプライターモード", isOn: binding(\.usesTypewriterMode, default: false))
+                scrollPastEndControls
             }
             Section("強調表示") {
                 Toggle("現在行を強調", isOn: binding(\.highlightOptions.currentLine))
@@ -214,6 +217,50 @@ struct EditorPreferencesView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var wrappedLineIndentControls: some View {
+        Group {
+            Toggle("折り返し行を字下げ", isOn: binding(\.indentsWrappedLines, default: false))
+            editorLayoutNumber("折り返し行の追加字下げ（桁）",
+                               value: binding(\.wrappedLineIndent, default: EditorLayoutOptions.defaultWrappedLineIndent),
+                               in: EditorLayoutOptions.wrappedLineIndentRange)
+                .disabled(settingsStore.app.indentsWrappedLines != true)
+        }
+    }
+
+    private var pageGuideControls: some View {
+        Group {
+            Toggle("ページガイドを表示", isOn: binding(\.showsPageGuide, default: false))
+            editorLayoutNumber("ページガイドの位置（桁）",
+                               value: binding(\.pageGuideColumn, default: EditorLayoutOptions.defaultPageGuideColumn),
+                               in: EditorLayoutOptions.pageGuideColumnRange)
+                .disabled(settingsStore.app.showsPageGuide != true)
+        }
+    }
+
+    private var scrollPastEndControls: some View {
+        Group {
+            Toggle("文末より先へスクロール", isOn: binding(\.scrollsPastEnd, default: false))
+            editorLayoutNumber("文末の余白（画面の高さに対する%）",
+                               value: binding(\.scrollPastEndPercentage,
+                                              default: EditorLayoutOptions.defaultScrollPastEndPercentage),
+                               in: EditorLayoutOptions.scrollPastEndPercentageRange)
+                .disabled(settingsStore.app.scrollsPastEnd != true)
+        }
+    }
+
+    private func editorLayoutNumber(_ title: LocalizedStringKey, value: Binding<Int>,
+                                    in range: ClosedRange<Int>) -> some View {
+        LabeledContent(title) {
+            HStack {
+                TextField(title, value: value, format: .number)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 64)
+                Stepper(title, value: value, in: range)
+                    .labelsHidden()
+            }
+        }
     }
 
     private var previewPane: some View {
