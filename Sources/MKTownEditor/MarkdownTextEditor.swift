@@ -1137,6 +1137,7 @@ final class EditorTextView: NSTextView {
     private var upstreamCarets: Set<Int> = []
     private var verticalCursorX: CGFloat?
     private var verticalMovementColumns: [Int: CGFloat] = [:]
+    private var selectionExtensions: [SelectionExtension]?
 
     private enum SelectionDragMode { case adding, rectangle }
     private struct SelectionDrag {
@@ -1301,6 +1302,7 @@ final class EditorTextView: NSTextView {
               storage.editedMask.contains(.editedCharacters) else { return }
         verticalCursorX = nil
         verticalMovementColumns.removeAll()
+        selectionExtensions = nil
         (textContainer as? EditorTextContainer)?.invalidateLineIndentation()
         let expected = pendingCharacterEdit
         pendingCharacterEdit = nil
@@ -1500,6 +1502,11 @@ final class EditorTextView: NSTextView {
 
     @discardableResult
     private func collapseMultipleSelections() -> Bool {
+        if let extensions = selectionExtensions, extensions.count > 1,
+           let first = extensions.min(by: { $0.range.location < $1.range.location }) {
+            applyEditorSelections([first.range], upstream: upstreamPositions(in: [first.active]))
+            return true
+        }
         let ranges = editorSelectedRanges
         guard ranges.count > 1, let first = ranges.first else { return false }
         applyEditorSelections([first], upstream: effectiveUpstreamCarets)
@@ -1698,6 +1705,7 @@ final class EditorTextView: NSTextView {
         let oldNative = selectedRanges
         let oldProjection = projectedSelections
         projectedSelections = nil
+        selectionExtensions = nil
         upstreamCarets.removeAll()
         if ranges != oldNative || oldProjection != nil || affinity != selectionAffinity {
             verticalCursorX = nil
@@ -1710,6 +1718,7 @@ final class EditorTextView: NSTextView {
 
     fileprivate func applyEditorSelections(_ ranges: [NSRange], affinity: NSSelectionAffinity = .downstream,
                                             upstream: Set<Int> = []) {
+        selectionExtensions = nil
         let selections = MarkdownMultipleSelections.normalized(ranges)
         guard let first = selections.first else { return }
         var upstream = upstream.intersection(selections.lazy.filter { $0.length == 0 }.map(\.location))
@@ -1753,6 +1762,16 @@ final class EditorTextView: NSTextView {
 
         var range: NSRange { NSRange(location: location, length: 0) }
         var upstreamLocation: Int? { affinity == .upstream ? location : nil }
+    }
+
+    private struct SelectionExtension {
+        let anchor: Int
+        var active: SelectionInsertion
+        var verticalColumn: CGFloat?
+
+        var range: NSRange {
+            NSRange(location: min(anchor, active.location), length: abs(anchor - active.location))
+        }
     }
 
     private func upstreamPositions(in insertions: [SelectionInsertion]) -> Set<Int> {
@@ -1839,7 +1858,14 @@ final class EditorTextView: NSTextView {
         }
     }
 
-    private func verticalCursorTarget(from caret: NSRect, x: CGFloat, direction: Int) -> SelectionInsertion? {
+    private func verticalCursorTarget(from caret: NSRect, x: CGFloat, direction: Int,
+                                      page: Bool = false) -> SelectionInsertion? {
+        if page {
+            let distance = max(caret.height, visibleRect.height - caret.height)
+            let y = caret.midY + CGFloat(direction) * distance
+            guard let target = selectionRow(atY: y), (target.rect.minY..<target.rect.maxY).contains(y) else { return nil }
+            return insertion(atX: x, in: target)
+        }
         guard let row = selectionRow(atY: caret.midY),
               let target = selectionRow(atY: direction < 0 ? row.rect.minY - 0.5 : row.rect.maxY),
               row.rect.minY != target.rect.minY else { return nil }
@@ -2122,10 +2148,166 @@ final class EditorTextView: NSTextView {
         if !moveMultipleSelectionsToParagraphEdge(forward: true) { super.moveToEndOfParagraph(sender) }
     }
 
-    private func moveMultipleSelectionsHorizontally(forward: Bool, byWord: Bool = false) -> Bool {
-        let ranges = editorSelectedRanges
-        guard !hasMarkedText(), ranges.count > 1 else { return false }
+    override func moveLeftAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsVisually(right: false, extending: true) { super.moveLeftAndModifySelection(sender) }
+    }
+
+    override func moveRightAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsVisually(right: true, extending: true) { super.moveRightAndModifySelection(sender) }
+    }
+
+    override func moveBackwardAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: false, extending: true) { super.moveBackwardAndModifySelection(sender) }
+    }
+
+    override func moveForwardAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: true, extending: true) { super.moveForwardAndModifySelection(sender) }
+    }
+
+    override func moveWordLeftAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsVisually(right: false, byWord: true, extending: true) {
+            super.moveWordLeftAndModifySelection(sender)
+        }
+    }
+
+    override func moveWordRightAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsVisually(right: true, byWord: true, extending: true) {
+            super.moveWordRightAndModifySelection(sender)
+        }
+    }
+
+    override func moveWordBackwardAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: false, byWord: true, extending: true) {
+            super.moveWordBackwardAndModifySelection(sender)
+        }
+    }
+
+    override func moveWordForwardAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsHorizontally(forward: true, byWord: true, extending: true) {
+            super.moveWordForwardAndModifySelection(sender)
+        }
+    }
+
+    override func moveUpAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsVertically(direction: -1, extending: true) { super.moveUpAndModifySelection(sender) }
+    }
+
+    override func moveDownAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsVertically(direction: 1, extending: true) { super.moveDownAndModifySelection(sender) }
+    }
+
+    override func pageUpAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsVertically(direction: -1, extending: true, page: true) {
+            super.pageUpAndModifySelection(sender)
+        }
+    }
+
+    override func pageDownAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsVertically(direction: 1, extending: true, page: true) {
+            super.pageDownAndModifySelection(sender)
+        }
+    }
+
+    override func moveToBeginningOfLineAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsToLineEdge(forward: false, extending: true) {
+            super.moveToBeginningOfLineAndModifySelection(sender)
+        }
+    }
+
+    override func moveToEndOfLineAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsToLineEdge(forward: true, extending: true) {
+            super.moveToEndOfLineAndModifySelection(sender)
+        }
+    }
+
+    override func moveToLeftEndOfLineAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsToLineEdge(forward: false, extending: true) {
+            super.moveToLeftEndOfLineAndModifySelection(sender)
+        }
+    }
+
+    override func moveToRightEndOfLineAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsToLineEdge(forward: true, extending: true) {
+            super.moveToRightEndOfLineAndModifySelection(sender)
+        }
+    }
+
+    override func moveToBeginningOfParagraphAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsToParagraphEdge(forward: false, extending: true) {
+            super.moveToBeginningOfParagraphAndModifySelection(sender)
+        }
+    }
+
+    override func moveToEndOfParagraphAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsToParagraphEdge(forward: true, extending: true) {
+            super.moveToEndOfParagraphAndModifySelection(sender)
+        }
+    }
+
+    override func moveParagraphBackwardAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsToParagraphEdge(forward: false, extending: true, acrossParagraphs: true) {
+            super.moveParagraphBackwardAndModifySelection(sender)
+        }
+    }
+
+    override func moveParagraphForwardAndModifySelection(_ sender: Any?) {
+        if !moveMultipleSelectionsToParagraphEdge(forward: true, extending: true, acrossParagraphs: true) {
+            super.moveParagraphForwardAndModifySelection(sender)
+        }
+    }
+
+    override func moveToBeginningOfDocumentAndModifySelection(_ sender: Any?) {
+        if !extendMultipleSelections(to: { _ in SelectionInsertion(location: 0, affinity: .downstream) }) {
+            super.moveToBeginningOfDocumentAndModifySelection(sender)
+        }
+    }
+
+    override func moveToEndOfDocumentAndModifySelection(_ sender: Any?) {
+        let end = textStorage?.length ?? 0
+        if !extendMultipleSelections(to: { _ in SelectionInsertion(location: end, affinity: .downstream) }) {
+            super.moveToEndOfDocumentAndModifySelection(sender)
+        }
+    }
+
+    private func canMoveMultipleSelections(extending: Bool) -> Bool {
+        !hasMarkedText() && (editorSelectedRanges.count > 1 || (extending && selectionExtensions != nil))
+    }
+
+    private func extendMultipleSelections(to target: (SelectionInsertion) -> SelectionInsertion) -> Bool {
+        updateMultipleSelectionExtensions { selection in
+            selection.active = target(selection.active)
+            selection.verticalColumn = nil
+        }
+    }
+
+    private func updateMultipleSelectionExtensions(_ update: (inout SelectionExtension) -> Void) -> Bool {
+        guard canMoveMultipleSelections(extending: true) else { return false }
+        var extensions = selectionExtensions ?? editorSelectedRanges.map { range in
+            let location = NSMaxRange(range)
+            return SelectionExtension(anchor: range.location,
+                active: SelectionInsertion(location: location, affinity: caretAffinity(at: location)),
+                verticalColumn: verticalMovementColumns[location])
+        }
+        for index in extensions.indices { update(&extensions[index]) }
+
+        // The displayed union can combine overlapping ranges. Keep their original anchors
+        // and active ends separate so reversing the movement can separate the ranges again.
+        applyEditorSelections(extensions.map(\.range), upstream: upstreamPositions(in: extensions.map(\.active)))
+        selectionExtensions = extensions
+        if let active = extensions.first?.active { scrollRangeToVisible(active.range) }
+        return true
+    }
+
+    private func moveMultipleSelectionsHorizontally(forward: Bool, byWord: Bool = false, extending: Bool = false) -> Bool {
+        guard canMoveMultipleSelections(extending: extending) else { return false }
         let source = sourceText as NSString
+        if extending {
+            return extendMultipleSelections { active in
+                let location = horizontalCursorLocation(from: active.location, forward: forward, byWord: byWord, source: source)
+                return SelectionInsertion(location: location, affinity: active.affinity)
+            }
+        }
+        let ranges = editorSelectedRanges
         setEditorSelectedRanges(ranges.map { range in
             let edge = forward ? NSMaxRange(range) : range.location
             let location = range.length > 0 && !byWord ? edge
@@ -2136,9 +2318,8 @@ final class EditorTextView: NSTextView {
         return true
     }
 
-    private func moveMultipleSelectionsVisually(right: Bool, byWord: Bool = false) -> Bool {
-        let ranges = editorSelectedRanges
-        guard !hasMarkedText(), ranges.count > 1, let storage = textStorage else { return false }
+    private func moveMultipleSelectionsVisually(right: Bool, byWord: Bool = false, extending: Bool = false) -> Bool {
+        guard canMoveMultipleSelections(extending: extending), let storage = textStorage else { return false }
         var cachedLocations: [NSRange: [Int]] = [:]
         func locations(in row: SelectionRow) -> [Int] {
             if let cached = cachedLocations[row.range] { return cached }
@@ -2146,7 +2327,13 @@ final class EditorTextView: NSTextView {
             cachedLocations[row.range] = locations
             return locations
         }
-        let targets = ranges.map {
+        if extending {
+            return extendMultipleSelections { active in
+                visualHorizontalTarget(for: active.range, right: right, byWord: byWord, storage: storage,
+                                       locations: locations, affinity: active.affinity)
+            }
+        }
+        let targets = editorSelectedRanges.map {
             visualHorizontalTarget(for: $0, right: right, byWord: byWord, storage: storage, locations: locations)
         }
         applyEditorSelections(targets.map(\.range), upstream: upstreamPositions(in: targets))
@@ -2162,8 +2349,9 @@ final class EditorTextView: NSTextView {
     }
 
     private func visualHorizontalTarget(for range: NSRange, right: Bool, byWord: Bool, storage: NSTextStorage,
-                                        locations: (SelectionRow) -> [Int]) -> SelectionInsertion {
-        let affinity = caretAffinity(at: range.location)
+                                        locations: (SelectionRow) -> [Int],
+                                        affinity: NSSelectionAffinity? = nil) -> SelectionInsertion {
+        let affinity = affinity ?? caretAffinity(at: range.location)
         let source = storage.mutableString
         func logicalTarget(forward: Bool) -> SelectionInsertion {
             let edge = forward ? NSMaxRange(range) : range.location
@@ -2245,9 +2433,20 @@ final class EditorTextView: NSTextView {
         return stops
     }
 
-    private func moveMultipleSelectionsVertically(direction: Int) -> Bool {
+    private func moveMultipleSelectionsVertically(direction: Int, extending: Bool = false, page: Bool = false) -> Bool {
+        guard canMoveMultipleSelections(extending: extending) else { return false }
+        if extending {
+            return updateMultipleSelectionExtensions { selection in
+                let active = selection.active
+                guard let caret = caretRect(at: active.location, affinity: active.affinity) else { return }
+                let column = selection.verticalColumn ?? caret.minX
+                selection.verticalColumn = column
+                let boundary = SelectionInsertion(location: direction < 0 ? 0 : textStorage?.length ?? active.location,
+                                                  affinity: .downstream)
+                selection.active = verticalCursorTarget(from: caret, x: column, direction: direction, page: page) ?? boundary
+            }
+        }
         let ranges = editorSelectedRanges
-        guard !hasMarkedText(), ranges.count > 1 else { return false }
         var targets: [SelectionInsertion] = []
         var columns: [Int: CGFloat] = [:]
         var visited: Set<Int> = []
@@ -2271,19 +2470,35 @@ final class EditorTextView: NSTextView {
         return true
     }
 
-    private func moveMultipleSelectionsToLineEdge(forward: Bool) -> Bool {
-        moveMultipleSelections(forward: forward) { lineEdgeInsertion(from: $0, forward: forward) }
+    private func moveMultipleSelectionsToLineEdge(forward: Bool, extending: Bool = false) -> Bool {
+        if extending {
+            return extendMultipleSelections {
+                lineEdgeInsertion(from: $0.location, forward: forward, affinity: $0.affinity)
+            }
+        }
+        return moveMultipleSelections(forward: forward) { lineEdgeInsertion(from: $0, forward: forward) }
     }
 
-    private func moveMultipleSelectionsToParagraphEdge(forward: Bool) -> Bool {
+    private func moveMultipleSelectionsToParagraphEdge(forward: Bool, extending: Bool = false,
+                                                       acrossParagraphs: Bool = false) -> Bool {
         guard let source = textStorage?.mutableString else { return false }
-        return moveMultipleSelections(forward: forward) { location in
+        func target(from location: Int) -> SelectionInsertion {
             var start = 0
+            var end = 0
             var contentsEnd = 0
-            source.getParagraphStart(&start, end: nil, contentsEnd: &contentsEnd,
+            source.getParagraphStart(&start, end: &end, contentsEnd: &contentsEnd,
                                      for: NSRange(location: location, length: 0))
+            let adjacent = forward ? end : start - 1
+            if acrossParagraphs, location == (forward ? contentsEnd : start),
+               adjacent != location, (0...source.length).contains(adjacent) {
+                source.getParagraphStart(&start, end: nil, contentsEnd: &contentsEnd,
+                                         for: NSRange(location: adjacent, length: 0))
+                if forward { contentsEnd = max(adjacent, contentsEnd) }
+            }
             return SelectionInsertion(location: forward ? contentsEnd : start, affinity: .downstream)
         }
+        if extending { return extendMultipleSelections { target(from: $0.location) } }
+        return moveMultipleSelections(forward: forward, to: target)
     }
 
     private func moveMultipleSelections(forward: Bool, to insertion: (Int) -> SelectionInsertion) -> Bool {
@@ -2299,8 +2514,9 @@ final class EditorTextView: NSTextView {
         lineEdgeInsertion(from: location, forward: forward).location
     }
 
-    private func lineEdgeInsertion(from location: Int, forward: Bool) -> SelectionInsertion {
-        let affinity = caretAffinity(at: location)
+    private func lineEdgeInsertion(from location: Int, forward: Bool,
+                                   affinity: NSSelectionAffinity? = nil) -> SelectionInsertion {
+        let affinity = affinity ?? caretAffinity(at: location)
         guard let caret = caretRect(at: location, affinity: affinity), let row = selectionRow(atY: caret.midY) else {
             return SelectionInsertion(location: location, affinity: affinity)
         }

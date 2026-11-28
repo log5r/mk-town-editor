@@ -240,6 +240,114 @@ final class EditorMultiCursorEditingTests: XCTestCase {
         XCTAssertEqual(view.editorSelectedRanges, carets(9, 25))
     }
 
+    func testShiftArrowsExtendAndShrinkFromEachCaretAnchor() throws {
+        let source = "abcd\nxyzw"
+        let (view, window) = makeEditor(source)
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(1, 6))
+        let right = #selector(NSResponder.moveRightAndModifySelection(_:))
+        let left = #selector(NSResponder.moveLeftAndModifySelection(_:))
+
+        view.doCommand(by: right)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 1), NSRange(location: 6, length: 1)])
+        view.doCommand(by: right)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 2), NSRange(location: 6, length: 2)])
+        view.doCommand(by: left)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 1), NSRange(location: 6, length: 1)])
+        view.doCommand(by: left)
+        XCTAssertEqual(view.editorSelectedRanges, carets(1, 6))
+        view.doCommand(by: left)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 0, length: 1), NSRange(location: 5, length: 1)])
+
+        view.insertText("#", replacementRange: NSRange(location: NSNotFound, length: 0))
+
+        XCTAssertEqual(view.string, "#bcd\n#yzw")
+        XCTAssertEqual(view.editorSelectedRanges, carets(1, 6))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(view.string, source)
+    }
+
+    func testOptionShiftWordExtensionKeepsEachAnchorWhenReversing() {
+        let (view, window) = makeEditor("one two\nsix ten")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(0, 8))
+
+        view.doCommand(by: #selector(NSResponder.moveWordRightAndModifySelection(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 0, length: 3), NSRange(location: 8, length: 3)])
+        view.doCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 0, length: 2), NSRange(location: 8, length: 2)])
+
+        view.setEditorSelectedRanges(carets(3, 11))
+        view.doCommand(by: #selector(NSResponder.moveWordLeftAndModifySelection(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 0, length: 3), NSRange(location: 8, length: 3)])
+        view.doCommand(by: #selector(NSResponder.moveRightAndModifySelection(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 2), NSRange(location: 9, length: 2)])
+    }
+
+    func testShiftUpShrinksEverySelectionExtendedByShiftDown() {
+        let (view, window) = makeEditor("abcd\nefgh\nijkl\nmnop\nqrst\nuvwx")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(1, 16))
+        let down = #selector(NSResponder.moveDownAndModifySelection(_:))
+        let up = #selector(NSResponder.moveUpAndModifySelection(_:))
+        let firstStep = [NSRange(location: 1, length: 5), NSRange(location: 16, length: 5)]
+
+        view.doCommand(by: down)
+        XCTAssertEqual(view.editorSelectedRanges, firstStep)
+        view.doCommand(by: down)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 10), NSRange(location: 16, length: 10)])
+        view.doCommand(by: up)
+        XCTAssertEqual(view.editorSelectedRanges, firstStep)
+        view.doCommand(by: up)
+        XCTAssertEqual(view.editorSelectedRanges, carets(1, 16))
+    }
+
+    func testReversingShiftDirectionRecoversSelectionsAfterAnOverlap() {
+        let (view, window) = makeEditor("abcde")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges(carets(1, 2))
+        let right = #selector(NSResponder.moveRightAndModifySelection(_:))
+        let left = #selector(NSResponder.moveLeftAndModifySelection(_:))
+        let firstStep = [NSRange(location: 1, length: 1), NSRange(location: 2, length: 1)]
+
+        view.doCommand(by: right)
+        XCTAssertEqual(view.editorSelectedRanges, firstStep)
+        view.doCommand(by: right)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 3)])
+        view.doCommand(by: left)
+        XCTAssertEqual(view.editorSelectedRanges, firstStep)
+        view.doCommand(by: left)
+        XCTAssertEqual(view.editorSelectedRanges, carets(1, 2))
+
+        view.doCommand(by: right)
+        view.doCommand(by: right)
+        view.cancelOperation(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 2)])
+    }
+
+    func testPageSelectionExtensionRetainsBothAnchors() {
+        let source = Array(repeating: "abcdef", count: 40).joined(separator: "\n")
+        let (view, window) = makeEditor(source)
+        let scroll = NSScrollView(frame: view.frame)
+        window.contentView = scroll
+        scroll.documentView = view
+        view.setFrameSize(NSSize(width: scroll.contentSize.width, height: 900))
+        window.makeFirstResponder(view)
+        defer { window.contentView = nil }
+        let anchors = carets(15, 155)
+        view.setEditorSelectedRanges(anchors)
+
+        view.doCommand(by: #selector(NSResponder.pageDownAndModifySelection(_:)))
+        let selections = view.editorSelectedRanges
+        XCTAssertEqual(selections.map(\.location), anchors.map(\.location))
+        XCTAssertEqual(Set(selections.map(\.length)).count, 1)
+        XCTAssertGreaterThan(selections.first?.length ?? 0, 7)
+
+        view.doCommand(by: #selector(NSResponder.pageUpAndModifySelection(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, anchors)
+    }
+
     func testPasteReplacesSelectedTextAndInsertsAtCaretsWithOneUndo() throws {
         let source = "one\r\nmid\ntwo\r\n"
         var document = try MarkdownDocument(data: Data(source.utf8))
