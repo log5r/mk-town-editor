@@ -527,10 +527,10 @@ struct EditorLayoutOptions: Equatable {
         // AppKit can overlay the ruler on the clip view and reserve its width as an inset.
         let insets = scrollView.contentView.contentInsets
         let viewportWidth = max(0, scrollView.contentSize.width - insets.left - insets.right)
-        let guideX = wrapsLines ? nil : (textView as? EditorTextView)?.pageGuideX
+        let editor = textView as? EditorTextView
+        let guideX = wrapsLines ? nil : editor?.pageGuideX
         let guideWidth = guideX.map { ceil($0 + textView.textContainerInset.width) } ?? 0
-        // NSTextView fits its frame to its glyphs again when layout completes.
-        if textView.minSize.width != guideWidth { textView.minSize.width = guideWidth }
+        editor?.minimumPageGuideWidth = guideWidth
         let requiredWidth: CGFloat
         if wrapsLines {
             requiredWidth = viewportWidth

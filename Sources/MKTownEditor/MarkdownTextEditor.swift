@@ -1117,6 +1117,22 @@ final class EditorTextView: NSTextView {
         didSet { if oldValue != pageGuideColumn { needsDisplay = true } }
     }
 
+    /// AppKit can resize the document view to its glyphs after the scroll view lays out.
+    var minimumPageGuideWidth: CGFloat = 0
+
+    override var frame: NSRect {
+        get { super.frame }
+        set {
+            var frame = newValue
+            frame.size.width = max(frame.width, minimumPageGuideWidth)
+            super.frame = frame
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(NSSize(width: max(newSize.width, minimumPageGuideWidth), height: newSize.height))
+    }
+
     var pageGuideX: CGFloat? {
         guard let pageGuideColumn, let font = appliedBodyFont ?? font, let textContainer else { return nil }
         let columnWidth = ("0" as NSString).size(withAttributes: [.font: font]).width

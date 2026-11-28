@@ -27,6 +27,17 @@ final class EditorDisplayLayoutTests: XCTestCase {
         XCTAssertEqual(guide, start + 80 * columnWidth, accuracy: 0.01)
         XCTAssertGreaterThanOrEqual(editor.frame.width, guide + editor.textContainerInset.width)
         XCTAssertGreaterThan(editor.frame.width, scroll.contentSize.width)
+        // AppKit can apply a second resize after the scroll view's layout pass.
+        editor.setFrameSize(NSSize(width: scroll.contentSize.width, height: editor.frame.height))
+        editor.frame.size.width = scroll.contentSize.width
+        XCTAssertGreaterThanOrEqual(editor.frame.width, guide + editor.textContainerInset.width)
+        let clip = scroll.contentView
+        var proposed = clip.bounds
+        proposed.origin.x = guide
+        clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
+        let visible = editor.convert(clip.bounds, from: clip)
+        XCTAssertLessThan(visible.minX, guide)
+        XCTAssertGreaterThan(visible.maxX, guide)
 
         host.rootView = view(enabled: true, wrapsLines: true, size: 20)
         host.layoutSubtreeIfNeeded()
