@@ -2935,7 +2935,7 @@ final class EditorTextView: NSTextView {
     }
 
     private func caretRect(at location: Int, affinity: NSSelectionAffinity? = nil) -> NSRect? {
-        guard let window, let layoutManager, let textContainer, let textStorage,
+        guard let layoutManager, let textContainer, let textStorage,
               (0...textStorage.length).contains(location) else { return nil }
         if location == textStorage.length {
             layoutManager.ensureLayout(for: textContainer)
@@ -2945,22 +2945,17 @@ final class EditorTextView: NSTextView {
                 return NSRect(x: origin.x + extra.midX, y: origin.y + extra.minY, width: 0, height: extra.height)
             }
         }
-        let screen = firstRect(forCharacterRange: NSRange(location: location, length: 0),
-                               actualRange: nil)
-        let nativeRect = convert(window.convertFromScreen(screen), from: nil)
-        guard let affinity, affinity != selectionAffinity, location > 0, location < textStorage.length,
-              !Self.isRowBreak(textStorage.mutableString.character(at: location - 1)) else { return nativeRect }
-        let character = affinity == .upstream ? location - 1 : location
+        guard textStorage.length > 0 else { return nil }
+        // The text input client only reports screen rectangles for visible offsets. Use
+        // local layout coordinates so secondary carets outside the viewport can move too.
+        let isUpstream = (affinity ?? selectionAffinity) == .upstream && location > 0
+            && !Self.isRowBreak(textStorage.mutableString.character(at: location - 1))
+        let character = isUpstream ? location - 1 : min(location, textStorage.length - 1)
         let glyph = layoutManager.glyphIndexForCharacter(at: character)
         let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        guard fragment.height > 0,
+              let point = lineInsertionPoints(at: character).first(where: { $0.location == location }) else { return nil }
         let row = fragment.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-        guard !row.contains(NSPoint(x: row.midX, y: nativeRect.midY)) else { return nativeRect }
-
-        // A soft-wrap offset has two positions. TextKit's input-client rectangle uses the
-        // primary selection's affinity, so look up the desired fragment for a secondary caret.
-        guard let point = lineInsertionPoints(at: character).first(where: { $0.location == location }) else {
-            return nativeRect
-        }
         return NSRect(x: row.minX + point.x, y: row.minY, width: 0, height: row.height)
     }
 
