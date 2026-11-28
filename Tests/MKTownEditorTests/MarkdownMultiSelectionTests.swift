@@ -3,6 +3,18 @@ import XCTest
 @testable import MKTownEditor
 
 final class MarkdownMultiSelectionTests: XCTestCase {
+    func testClipboardUsesAllSelectedTextInDocumentOrder() {
+        let source = "one\ntwo\nthree"
+        let ranges = [NSRange(location: 8, length: 5), NSRange(location: 0, length: 0),
+                      NSRange(location: 4, length: 3)]
+        XCTAssertEqual(MarkdownMultipleSelections.clipboardText(in: source, selections: ranges, separator: ""),
+                       "twothree")
+        XCTAssertEqual(MarkdownMultipleSelections.clipboardText(in: source, selections: ranges, separator: "\n"),
+                       "two\nthree")
+        XCTAssertNil(MarkdownMultipleSelections.clipboardText(
+            in: source, selections: [NSRange(location: 0, length: 0)], separator: ""))
+    }
+
     func testBoldAppliesToSeparateRangesAsOneEditAndPreservesSelections() throws {
         let source = "one and two"
         let plan = try XCTUnwrap(MarkdownMultiSelectionPlan.make(style: .bold, source: source,
@@ -43,6 +55,36 @@ final class MarkdownMultiSelectionTests: XCTestCase {
         XCTAssertNil(MarkdownSelectionOccurrences.addingNext(in: source, selections: third))
     }
 
+    func testTogglingCaretsAddsInDocumentOrderAndKeepsOneSelection() {
+        let first = NSRange(location: 1, length: 0)
+        let last = NSRange(location: 8, length: 0)
+        let added = MarkdownMultipleSelections.togglingCaret(at: first.location, in: [last])
+        XCTAssertEqual(added, [first, last])
+        let removed = MarkdownMultipleSelections.togglingCaret(at: last.location, in: added)
+        XCTAssertEqual(removed, [first])
+        XCTAssertEqual(MarkdownMultipleSelections.togglingCaret(at: first.location, in: removed), [first])
+    }
+
+    func testTogglingUsesHalfOpenSelectionBounds() {
+        let selection = NSRange(location: 1, length: 3)
+        let caret = NSRange(location: 4, length: 0)
+        let added = MarkdownMultipleSelections.togglingCaret(at: caret.location, in: [selection])
+        XCTAssertEqual(added, [selection, caret])
+        XCTAssertEqual(MarkdownMultipleSelections.togglingCaret(at: 1, in: added), [caret])
+        XCTAssertEqual(MarkdownMultipleSelections.togglingCaret(at: 3, in: added), [caret])
+        XCTAssertEqual(MarkdownMultipleSelections.togglingCaret(at: 4, in: added), [selection])
+    }
+
+    func testAddingSelectionUnitesOverlapsAndKeepsDisjointCaretsAndAdjacentRanges() {
+        let caret = NSRange(location: 1, length: 0)
+        let selections = [caret, NSRange(location: 4, length: 3), NSRange(location: 8, length: 0),
+                          NSRange(location: 9, length: 2)]
+        let added = MarkdownMultipleSelections.adding(NSRange(location: 5, length: 4), to: selections)
+        XCTAssertEqual(added, [caret, NSRange(location: 4, length: 5), NSRange(location: 9, length: 2)])
+        XCTAssertEqual(MarkdownMultipleSelections.adding(caret, to: added), added)
+        XCTAssertEqual(MarkdownMultipleSelections.adding(NSRange(location: 4, length: 0), to: added), added)
+    }
+
     func testSelectionStatisticsSumDisjointRanges() {
         let source = "one and two"
         let stats = DocumentStatistics.selection(in: source,
@@ -67,6 +109,25 @@ final class MarkdownMultiSelectionModelTests: XCTestCase {
         XCTAssertEqual(view.selectedRanges.map(\.rangeValue),
                        [NSRange(location: 0, length: 4), NSRange(location: 9, length: 4)])
         XCTAssertFalse(EditorCommand.quote.canExecute(in: model))
+    }
+
+    func testNextOccurrenceCommandKeepsAdjacentMatchesSeparateInEditor() {
+        let view = EditorTextView()
+        view.string = "aaaa"
+        let model = MarkdownEditorModel()
+        model.connect(view)
+        let first = NSRange(location: 0, length: 1)
+        let second = NSRange(location: 1, length: 1)
+        let third = NSRange(location: 2, length: 1)
+        view.setSelectedRange(first)
+
+        model.addNextOccurrence()
+        XCTAssertEqual(view.editorSelectedRanges, [first, second])
+        XCTAssertEqual(view.selectedRange(), first)
+
+        model.addNextOccurrence()
+        XCTAssertEqual(view.editorSelectedRanges, [first, second, third])
+        XCTAssertTrue(model.canExecuteMultiSelectionCommand)
     }
 
     func testMultipleFormattingUsesOneUndoAndKeepsMultipleSelections() {
@@ -108,5 +169,28 @@ final class MarkdownMultiSelectionModelTests: XCTestCase {
         newView.string = oldView.string
         model.connect(newView)
         XCTAssertEqual(newView.selectedRanges.map(\.rangeValue), ranges)
+    }
+
+    func testModelRestoresMixedSelectionsAfterViewRecreation() {
+        let model = MarkdownEditorModel()
+        let source = "one two three"
+        let ranges = [NSRange(location: 1, length: 0), NSRange(location: 4, length: 3),
+                      NSRange(location: 9, length: 0)]
+        let oldView = EditorTextView()
+        oldView.string = source
+        model.connect(oldView)
+        oldView.setEditorSelectedRanges(ranges)
+        XCTAssertTrue(model.canExecuteMultiSelectionCommand)
+        XCTAssertFalse(model.canExecuteCommand)
+
+        model.prepareForViewTransition()
+        model.disconnect(oldView)
+        let newView = EditorTextView()
+        newView.string = source
+        model.connect(newView)
+
+        XCTAssertEqual(newView.editorSelectedRanges, ranges)
+        XCTAssertEqual(model.selectedRanges, ranges)
+        XCTAssertEqual(model.selectedRange, ranges[0])
     }
 }

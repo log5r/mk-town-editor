@@ -71,6 +71,50 @@ enum MarkdownSelectionOccurrences {
     }
 }
 
+enum MarkdownMultipleSelections {
+    static func clipboardText(in source: String, selections: [NSRange], separator: String) -> String? {
+        let text = source as NSString
+        let ranges = selections.filter { $0.length > 0 }.sorted { $0.location < $1.location }
+        guard !ranges.isEmpty, ranges.allSatisfy({ $0.location >= 0 && $0.location <= text.length - $0.length })
+        else { return nil }
+        return ranges.map { text.substring(with: $0) }.joined(separator: separator)
+    }
+
+    static func togglingCaret(at location: Int, in selections: [NSRange]) -> [NSRange] {
+        var ranges = normalized(selections)
+        if let index = ranges.firstIndex(where: {
+            $0.length == 0 ? $0.location == location : NSLocationInRange(location, $0)
+        }) {
+            if ranges.count > 1 { ranges.remove(at: index) }
+            return ranges
+        }
+        return adding(NSRange(location: location, length: 0), to: ranges)
+    }
+
+    static func adding(_ range: NSRange, to selections: [NSRange]) -> [NSRange] {
+        normalized(selections + [range])
+    }
+
+    static func normalized(_ selections: [NSRange]) -> [NSRange] {
+        let sorted = selections.sorted {
+            if $0.location == $1.location { return $0.length > $1.length }
+            return $0.location < $1.location
+        }
+        var ranges: [NSRange] = []
+        for range in sorted {
+            if let last = ranges.last {
+                if range == last { continue }
+                if range.location < NSMaxRange(last) {
+                    ranges[ranges.count - 1] = NSUnionRange(last, range)
+                    continue
+                }
+            }
+            ranges.append(range)
+        }
+        return ranges
+    }
+}
+
 extension MarkdownFormattingStyle {
     var supportsMultipleSelections: Bool {
         switch self {

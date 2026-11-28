@@ -196,7 +196,7 @@ final class MarkdownEditorModel: ObservableObject {
 
     private func refreshAvailabilityCache() {
         let source = textView?.editorSource
-        let selections = textView?.selectedRanges.map(\.rangeValue)
+        let selections = textView?.editorSelectedRanges
         let widths = [effectiveListIndentWidth, effectiveCodeIndentWidth]
         if !MarkdownTextFormat.identicalText(source, availabilitySource) || selections != availabilitySelections ||
             availabilityDialect != markdownDialect || availabilityIndentWidths != widths ||
@@ -292,10 +292,9 @@ final class MarkdownEditorModel: ObservableObject {
             let location = min(max(0, range.location), length)
             return NSRange(location: location, length: min(max(0, range.length), length - location))
         }
-        textView.setSelectedRanges(restored.map(NSValue.init(range:)), affinity: .upstream,
-                                   stillSelecting: false)
-        selectedRanges = restored
-        selectedRange = restored[0]
+        textView.setEditorSelectedRanges(restored, affinity: .upstream)
+        selectedRanges = textView.editorSelectedRanges
+        selectedRange = selectedRanges[0]
         if let scrollView { restoreScroll(in: scrollView) }
         if pendingNavigationLocation != nil {
             textView.scrollRangeToVisible(textView.selectedRange())
@@ -307,7 +306,7 @@ final class MarkdownEditorModel: ObservableObject {
         guard self.textView === textView else { return }
         unicodeInspector?.close()
         unicodeInspector = nil
-        let selections = transitionSelections ?? textView.selectedRanges.map(\.rangeValue)
+        let selections = transitionSelections ?? textView.editorSelectedRanges
         if let first = selections.first {
             selectedRange = first
             selectedRanges = selections
@@ -322,7 +321,7 @@ final class MarkdownEditorModel: ObservableObject {
 
     func prepareForViewTransition() {
         guard let textView else { return }
-        transitionSelections = textView.selectedRanges.map(\.rangeValue)
+        transitionSelections = textView.editorSelectedRanges
     }
 
     func scrollDidChange(_ origin: NSPoint, in scrollView: NSScrollView,
@@ -376,7 +375,7 @@ final class MarkdownEditorModel: ObservableObject {
     func selectionDidChange(_ ranges: [NSRange]) {
         guard transitionSelections == nil else { return }
         guard let range = ranges.first else { return }
-        let unchanged = selectedRange == range
+        let unchanged = selectedRanges == ranges
         selectedRange = range
         selectedRanges = ranges
         if range == expectedSelection {
@@ -449,7 +448,7 @@ final class MarkdownEditorModel: ObservableObject {
     }
 
     func advanceSnippetPlaceholder(backwards: Bool) -> Bool {
-        guard let textView, textView.selectedRanges.count == 1, !textView.hasMarkedText(),
+        guard let textView, textView.editorSelectedRanges.count == 1, !textView.hasMarkedText(),
               var session = snippetSession else { return false }
         guard updateSnippetSession(&session, to: textView.editorSource) else {
             snippetSession = nil
@@ -553,12 +552,12 @@ final class MarkdownEditorModel: ObservableObject {
 
     var canExecuteCommand: Bool {
         hasActiveEditor && textView?.isEditable == true && textView?.hasMarkedText() == false &&
-            textView?.selectedRanges.count == 1
+            textView?.editorSelectedRanges.count == 1
     }
 
     var canExecuteMultiSelectionCommand: Bool {
         hasActiveEditor && textView?.isEditable == true && textView?.hasMarkedText() == false &&
-            (textView?.selectedRanges.count ?? 0) > 1
+            (textView?.editorSelectedRanges.count ?? 0) > 1
     }
 
     var canAddNextOccurrence: Bool {
@@ -566,7 +565,7 @@ final class MarkdownEditorModel: ObservableObject {
         refreshAvailabilityCache()
         if let value = commandAvailability[.selectNextOccurrence] { return value }
         let value = MarkdownSelectionOccurrences.addingNext(in: textView.editorSource,
-            selections: textView.selectedRanges.map(\.rangeValue)) != nil
+            selections: textView.editorSelectedRanges) != nil
         commandAvailability[.selectNextOccurrence] = value
         return value
     }
@@ -584,9 +583,8 @@ final class MarkdownEditorModel: ObservableObject {
     func addNextOccurrence() {
         guard let textView, !textView.hasMarkedText(),
               let selections = MarkdownSelectionOccurrences.addingNext(in: textView.editorSource,
-                  selections: textView.selectedRanges.map(\.rangeValue)) else { return }
-        textView.setSelectedRanges(selections.map(NSValue.init(range:)),
-                                   affinity: .upstream, stillSelecting: false)
+                  selections: textView.editorSelectedRanges) else { return }
+        textView.setEditorSelectedRanges(selections, affinity: .upstream)
         if let last = selections.last { textView.scrollRangeToVisible(last) }
         textView.window?.makeFirstResponder(textView)
     }
@@ -594,7 +592,7 @@ final class MarkdownEditorModel: ObservableObject {
     func apply(_ style: MarkdownFormattingStyle) {
         guard let textView, let storage = textView.textStorage,
               textView.isEditable, !textView.hasMarkedText() else { return }
-        let ranges = textView.selectedRanges.map(\.rangeValue)
+        let ranges = textView.editorSelectedRanges
         if ranges.count > 1 {
             guard let plan = MarkdownMultiSelectionPlan.make(style: style, source: textView.editorSource,
                                                              selections: ranges) else { return }
@@ -630,8 +628,7 @@ final class MarkdownEditorModel: ObservableObject {
         selectionHistory.removeAll()
         selectionHistoryText = nil
         textView.didChangeText()
-        textView.setSelectedRanges(plan.selections.map(NSValue.init(range:)),
-                                   affinity: .upstream, stillSelecting: false)
+        textView.setEditorSelectedRanges(plan.selections, affinity: .upstream)
         textView.breakUndoCoalescing()
         textView.window?.makeFirstResponder(textView)
     }
@@ -647,7 +644,7 @@ final class MarkdownEditorModel: ObservableObject {
     /// Returns true when Return belongs to a Markdown line, even if AppKit rejects the edit.
     func continueListOrQuote() -> Bool {
         guard let textView, let storage = textView.textStorage,
-              textView.isEditable, !textView.hasMarkedText(), textView.selectedRanges.count == 1,
+              textView.isEditable, !textView.hasMarkedText(), textView.editorSelectedRanges.count == 1,
               let edit = MarkdownLineContinuation.edit(in: textView.editorSource,
                                                        selection: textView.selectedRange(), analysis: matchingSnapshot?.analysis,
                                                        allowsAnalysis: !usesSharedAnalysis) else { return false }
@@ -659,7 +656,7 @@ final class MarkdownEditorModel: ObservableObject {
     func changeIndentation(_ direction: MarkdownIndentation.Direction, includesPlainText: Bool = false) -> Bool {
         guard includesPlainText || structuralAnalysisAvailable else { return false }
         guard let textView, let storage = textView.textStorage,
-              textView.isEditable, !textView.hasMarkedText(), textView.selectedRanges.count == 1 else { return false }
+              textView.isEditable, !textView.hasMarkedText(), textView.editorSelectedRanges.count == 1 else { return false }
         let source = textView.editorSource
         // For a short document, Tab can keep structural behavior while the background snapshot catches up.
         let allowsAnalysis = !usesSharedAnalysis || source.utf8.count <= 8_192
@@ -707,7 +704,7 @@ final class MarkdownEditorModel: ObservableObject {
     func completeSymbol(_ typed: String, replacementRange: NSRange) -> Bool {
         guard replacementRange.location == NSNotFound,
               let textView, let storage = textView.textStorage,
-              textView.isEditable, !textView.hasMarkedText(), textView.selectedRanges.count == 1 else { return false }
+              textView.isEditable, !textView.hasMarkedText(), textView.editorSelectedRanges.count == 1 else { return false }
         let source = textView.editorSource
         let selection = textView.selectedRange()
         // Backslashes are literal inside an already opened backtick code span.
@@ -760,7 +757,7 @@ final class MarkdownEditorModel: ObservableObject {
 
     var canInspectUnicode: Bool {
         guard hasActiveEditor, let textView, !textView.hasMarkedText(),
-              textView.selectedRanges.count == 1 else { return false }
+              textView.editorSelectedRanges.count == 1 else { return false }
         return textView.selectedRange().length > 0
     }
 
@@ -887,7 +884,7 @@ final class MarkdownEditorModel: ObservableObject {
     @discardableResult
     func pasteURLAsLink(_ pastedText: String) -> Bool {
         guard let textView, let storage = textView.textStorage,
-              textView.isEditable, !textView.hasMarkedText(), textView.selectedRanges.count == 1,
+              textView.isEditable, !textView.hasMarkedText(), textView.editorSelectedRanges.count == 1,
               let edit = MarkdownURLPaste.edit(in: textView.editorSource,
                                                selection: textView.selectedRange(),
                                                pastedText: pastedText) else { return false }
@@ -986,7 +983,7 @@ final class MarkdownEditorModel: ObservableObject {
     func moveTableCell(backwards: Bool) -> Bool {
         guard structuralAnalysisAvailable else { return false }
         guard let textView, let storage = textView.textStorage,
-              textView.isEditable, !textView.hasMarkedText(), textView.selectedRanges.count == 1,
+              textView.isEditable, !textView.hasMarkedText(), textView.editorSelectedRanges.count == 1,
               let action = MarkdownTableEditing.tabAction(in: textView.editorSource,
                   selection: textView.selectedRange(), backwards: backwards,
                   addsRowAtEnd: tableAddsRowOnTab, analysis: matchingSnapshot?.analysis) else { return false }
@@ -1214,12 +1211,11 @@ final class MarkdownEditorModel: ObservableObject {
               textView.isEditable, !textView.hasMarkedText(),
               MarkdownTextFormat.identicalText(textView.editorSource, expectedSource) else { return false }
         guard let change = CollaborativeTextReplacement.between(expectedSource, next) else { return true }
-        let selections = textView.selectedRanges.map(\.rangeValue).map(change.mapped)
+        let selections = textView.editorSelectedRanges.map(change.mapped)
         let edit = MarkdownEdit(range: change.range, replacement: change.replacement,
                                 selection: selections.first ?? NSRange(location: 0, length: 0))
         guard perform(edit, in: textView, storage: storage, focusEditor: false) else { return false }
-        textView.setSelectedRanges(selections.map(NSValue.init(range:)),
-                                   affinity: .upstream, stillSelecting: false)
+        textView.setEditorSelectedRanges(selections, affinity: .upstream)
         return true
     }
 

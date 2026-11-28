@@ -916,7 +916,7 @@ private final class EditorImageDrag: NSObject, NSDraggingInfo {
 
 /// Supplies an undo manager whose groups close at explicit event boundaries.
 @MainActor
-private final class ExplicitEventUndoProvider: NSObject, NSWindowDelegate {
+final class ExplicitEventUndoProvider: NSObject, NSWindowDelegate {
     let manager: UndoManager = {
         let manager = UndoManager()
         manager.groupsByEvent = false
