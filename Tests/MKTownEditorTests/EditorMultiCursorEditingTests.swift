@@ -219,6 +219,38 @@ final class EditorMultiCursorEditingTests: XCTestCase {
         XCTAssertEqual(view.editorSelectedRanges, carets(9, 13))
     }
 
+    func testVisualLineEndMovementRespectsEachRowsWritingDirection() {
+        let (view, window) = makeEditor("abcd\nהוזח")
+        defer { window.contentView = nil }
+        let initial = carets(2, 7)
+        view.setEditorSelectedRanges(initial)
+
+        view.doCommand(by: #selector(NSResponder.moveToLeftEndOfLine(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, carets(0, 9))
+        view.doCommand(by: #selector(NSResponder.moveToRightEndOfLine(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, carets(4, 5))
+
+        view.setEditorSelectedRanges(initial)
+        view.doCommand(by: #selector(NSResponder.moveToBeginningOfLine(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, carets(0, 5))
+        view.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, carets(4, 9))
+    }
+
+    func testVisualLineEndExtensionUsesEachRowsWritingDirection() {
+        let (view, window) = makeEditor("abcd\nהוזח")
+        defer { window.contentView = nil }
+        let initial = carets(2, 7)
+        view.setEditorSelectedRanges(initial)
+
+        view.doCommand(by: #selector(NSResponder.moveToLeftEndOfLineAndModifySelection(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 0, length: 2), NSRange(location: 7, length: 2)])
+
+        view.setEditorSelectedRanges(initial)
+        view.doCommand(by: #selector(NSResponder.moveToRightEndOfLineAndModifySelection(_:)))
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 2, length: 2), NSRange(location: 5, length: 2)])
+    }
+
     func testArrowMovementRestoresEachCaretsColumnAfterShortRows() {
         let (view, window) = makeEditor("abcdef\nx\nabcdef\nabcdef\ny\nabcdef")
         defer { window.contentView = nil }

@@ -28,6 +28,32 @@ final class EditorMultiCursorGestureTests: XCTestCase {
         XCTAssertEqual(view.selectedRange(), caret(1))
     }
 
+    func testShiftAfterReverseCommandDragShrinksFromTheDragEnd() throws {
+        let (view, window) = editor("abcdefghij")
+        view.setSelectedRange(caret(8))
+        try drag(in: view, window: window, from: point(at: 3, in: view, window: window),
+                 to: point(at: 1, in: view, window: window), modifiers: .command)
+        let additionalCaret = point(at: 5, in: view, window: window)
+        try drag(in: view, window: window, from: additionalCaret, to: additionalCaret, modifiers: .command)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 2), caret(5), caret(8)])
+
+        view.doCommand(by: #selector(NSResponder.moveRightAndModifySelection(_:)))
+
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 2, length: 1),
+            NSRange(location: 5, length: 1), NSRange(location: 8, length: 1)])
+    }
+
+    func testShiftAfterReverseRectangleShrinksEveryRowFromTheDragEnd() throws {
+        let (view, window) = editor("abcdef\nabcdef")
+        try drag(in: view, window: window, from: point(at: 10, in: view, window: window),
+                 to: point(at: 1, in: view, window: window), modifiers: .option)
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 1, length: 2), NSRange(location: 8, length: 2)])
+
+        view.doCommand(by: #selector(NSResponder.moveRightAndModifySelection(_:)))
+
+        XCTAssertEqual(view.editorSelectedRanges, [NSRange(location: 2, length: 1), NSRange(location: 9, length: 1)])
+    }
+
     func testPlainClickReplacesMultipleCarets() throws {
         let (view, window) = editor("abcdef")
         view.setEditorSelectedRanges([caret(1), caret(3)])

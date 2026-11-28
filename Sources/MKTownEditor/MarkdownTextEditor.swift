@@ -1143,8 +1143,7 @@ final class EditorTextView: NSTextView {
     private struct SelectionDrag {
         let mode: SelectionDragMode
         let anchor: NSPoint
-        let initialSelections: [NSRange]
-        let upstreamCarets: Set<Int>
+        let initialSelections: [SelectionExtension]
         var moved = false
     }
     private var selectionDrag: SelectionDrag?
@@ -1436,9 +1435,11 @@ final class EditorTextView: NSTextView {
         let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
         if isSelectable, !hasMarkedText(), modifiers == .command || modifiers == .option {
             window?.makeFirstResponder(self)
+            let initialSelections = currentSelectionExtensions.map { selection in
+                SelectionExtension(anchor: selection.anchor, active: selection.active)
+            }
             selectionDrag = SelectionDrag(mode: modifiers == .command ? .adding : .rectangle,
-                anchor: convert(event.locationInWindow, from: nil), initialSelections: editorSelectedRanges,
-                upstreamCarets: effectiveUpstreamCarets)
+                anchor: convert(event.locationInWindow, from: nil), initialSelections: initialSelections)
             return
         }
         if modifiers.isEmpty { collapseMultipleSelections() }
@@ -1463,8 +1464,14 @@ final class EditorTextView: NSTextView {
         let insertion = insertion(at: drag.anchor)
         switch drag.mode {
         case .adding:
-            let ranges = MarkdownMultipleSelections.togglingCaret(at: insertion.location, in: drag.initialSelections)
-            applyEditorSelections(ranges, upstream: upstreamPositions(in: [insertion]).union(drag.upstreamCarets))
+            let initialRanges = MarkdownMultipleSelections.normalized(drag.initialSelections.map(\.range))
+            let ranges = MarkdownMultipleSelections.togglingCaret(at: insertion.location, in: initialRanges)
+            if let removed = initialRanges.first(where: { !ranges.contains($0) }) {
+                applySelectionExtensions(drag.initialSelections.filter { !$0.isContained(in: removed) })
+            } else if ranges.count > initialRanges.count {
+                let caret = SelectionExtension(anchor: insertion.location, active: insertion)
+                applySelectionExtensions(addingSelectionExtension(caret, to: drag.initialSelections))
+            }
         case .rectangle:
             applyEditorSelections([insertion.range], upstream: upstreamPositions(in: [insertion]))
         }
@@ -1475,13 +1482,28 @@ final class EditorTextView: NSTextView {
         case .adding:
             let start = insertion(at: drag.anchor)
             let end = insertion(at: point)
-            let range = NSRange(location: min(start.location, end.location), length: abs(start.location - end.location))
-            applyEditorSelections(MarkdownMultipleSelections.adding(range, to: drag.initialSelections),
-                                  upstream: upstreamPositions(in: [end]).union(drag.upstreamCarets))
+            let selection = SelectionExtension(anchor: start.location, active: end)
+            applySelectionExtensions(addingSelectionExtension(selection, to: drag.initialSelections))
         case .rectangle:
-            let rectangle = rectangularSelections(from: drag.anchor, to: point)
-            applyEditorSelections(rectangle.ranges, upstream: rectangle.upstream)
+            applySelectionExtensions(rectangularSelections(from: drag.anchor, to: point))
         }
+    }
+
+    private func addingSelectionExtension(_ selection: SelectionExtension,
+                                          to initial: [SelectionExtension]) -> [SelectionExtension] {
+        let initialRanges = MarkdownMultipleSelections.normalized(initial.map(\.range))
+        let merged = MarkdownMultipleSelections.adding(selection.range, to: initialRanges)
+        guard let range = merged.first(where: { selection.isContained(in: $0) }) else { return initial }
+        if range != selection.range, initialRanges.contains(range) { return initial }
+
+        let forward = selection.anchor <= selection.active.location
+        let anchor = forward ? range.location : NSMaxRange(range)
+        let location = forward ? NSMaxRange(range) : range.location
+        let active = location == selection.active.location ? selection.active
+            : SelectionInsertion(location: location, affinity: caretAffinity(at: location))
+        let retained = initial.filter { !$0.isContained(in: range) }
+        return (retained + [SelectionExtension(anchor: anchor, active: active)])
+            .sorted { $0.range.location < $1.range.location }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -1767,10 +1789,15 @@ final class EditorTextView: NSTextView {
     private struct SelectionExtension {
         let anchor: Int
         var active: SelectionInsertion
-        var verticalColumn: CGFloat?
+        var verticalColumn: CGFloat? = nil
 
         var range: NSRange {
             NSRange(location: min(anchor, active.location), length: abs(anchor - active.location))
+        }
+
+        func isContained(in outer: NSRange) -> Bool {
+            if range.length == 0 { return range == outer || NSLocationInRange(range.location, outer) }
+            return range.location >= outer.location && NSMaxRange(range) <= NSMaxRange(outer)
         }
     }
 
@@ -1826,21 +1853,19 @@ final class EditorTextView: NSTextView {
         return SelectionInsertion(location: location, affinity: row.wraps && location == end ? .upstream : .downstream)
     }
 
-    private func rectangularSelections(from anchor: NSPoint, to point: NSPoint) -> (ranges: [NSRange], upstream: Set<Int>) {
+    private func rectangularSelections(from anchor: NSPoint, to point: NSPoint) -> [SelectionExtension] {
         guard var row = selectionRow(atY: min(anchor.y, point.y)),
-              let last = selectionRow(atY: max(anchor.y, point.y)) else { return ([], []) }
-        var ranges: [NSRange] = []
-        var upstream: Set<Int> = []
+              let last = selectionRow(atY: max(anchor.y, point.y)) else { return [] }
+        var selections: [SelectionExtension] = []
         while true {
             let start = insertion(atX: anchor.x, in: row)
             let end = insertion(atX: point.x, in: row)
-            ranges.append(NSRange(location: min(start.location, end.location), length: abs(start.location - end.location)))
-            if start.location == end.location, let location = end.upstreamLocation { upstream.insert(location) }
+            selections.append(SelectionExtension(anchor: start.location, active: end))
             guard row.rect.minY < last.rect.minY,
                   let next = selectionRow(atY: row.rect.maxY), next.rect.minY > row.rect.minY else { break }
             row = next
         }
-        return (ranges, upstream)
+        return selections
     }
 
     private func addVerticalCursor(direction: Int) {
@@ -1850,8 +1875,8 @@ final class EditorTextView: NSTextView {
         guard let caret = caretRect(at: location, affinity: caretAffinity(at: location)) else { return }
         let x = verticalCursorX ?? caret.minX
         guard let next = verticalCursorTarget(from: caret, x: x, direction: direction), next.location != location else { return }
-        applyEditorSelections(MarkdownMultipleSelections.adding(next.range, to: ranges),
-                              upstream: upstreamPositions(in: [next]).union(effectiveUpstreamCarets))
+        let added = SelectionExtension(anchor: next.location, active: next)
+        applySelectionExtensions(addingSelectionExtension(added, to: currentSelectionExtensions))
         verticalCursorX = x
         if let rect = caretRect(at: next.location, affinity: next.affinity) {
             scrollToVisible(rect.insetBy(dx: -1, dy: 0))
@@ -2133,11 +2158,11 @@ final class EditorTextView: NSTextView {
     }
 
     override func moveToLeftEndOfLine(_ sender: Any?) {
-        if !moveMultipleSelectionsToLineEdge(forward: false) { super.moveToLeftEndOfLine(sender) }
+        if !moveMultipleSelectionsToVisualLineEdge(right: false) { super.moveToLeftEndOfLine(sender) }
     }
 
     override func moveToRightEndOfLine(_ sender: Any?) {
-        if !moveMultipleSelectionsToLineEdge(forward: true) { super.moveToRightEndOfLine(sender) }
+        if !moveMultipleSelectionsToVisualLineEdge(right: true) { super.moveToRightEndOfLine(sender) }
     }
 
     override func moveToBeginningOfParagraph(_ sender: Any?) {
@@ -2221,13 +2246,13 @@ final class EditorTextView: NSTextView {
     }
 
     override func moveToLeftEndOfLineAndModifySelection(_ sender: Any?) {
-        if !moveMultipleSelectionsToLineEdge(forward: false, extending: true) {
+        if !moveMultipleSelectionsToVisualLineEdge(right: false, extending: true) {
             super.moveToLeftEndOfLineAndModifySelection(sender)
         }
     }
 
     override func moveToRightEndOfLineAndModifySelection(_ sender: Any?) {
-        if !moveMultipleSelectionsToLineEdge(forward: true, extending: true) {
+        if !moveMultipleSelectionsToVisualLineEdge(right: true, extending: true) {
             super.moveToRightEndOfLineAndModifySelection(sender)
         }
     }
@@ -2273,6 +2298,21 @@ final class EditorTextView: NSTextView {
         !hasMarkedText() && (editorSelectedRanges.count > 1 || (extending && selectionExtensions != nil))
     }
 
+    private var currentSelectionExtensions: [SelectionExtension] {
+        selectionExtensions ?? editorSelectedRanges.map { range in
+            let location = NSMaxRange(range)
+            return SelectionExtension(anchor: range.location,
+                active: SelectionInsertion(location: location, affinity: caretAffinity(at: location)),
+                verticalColumn: verticalMovementColumns[location])
+        }
+    }
+
+    private func applySelectionExtensions(_ extensions: [SelectionExtension]) {
+        guard let first = extensions.first else { return }
+        applyEditorSelections(extensions.map(\.range), upstream: upstreamPositions(in: extensions.map(\.active)))
+        if extensions.count > 1 || first.range.length > 0 { selectionExtensions = extensions }
+    }
+
     private func extendMultipleSelections(to target: (SelectionInsertion) -> SelectionInsertion) -> Bool {
         updateMultipleSelectionExtensions { selection in
             selection.active = target(selection.active)
@@ -2282,18 +2322,12 @@ final class EditorTextView: NSTextView {
 
     private func updateMultipleSelectionExtensions(_ update: (inout SelectionExtension) -> Void) -> Bool {
         guard canMoveMultipleSelections(extending: true) else { return false }
-        var extensions = selectionExtensions ?? editorSelectedRanges.map { range in
-            let location = NSMaxRange(range)
-            return SelectionExtension(anchor: range.location,
-                active: SelectionInsertion(location: location, affinity: caretAffinity(at: location)),
-                verticalColumn: verticalMovementColumns[location])
-        }
+        var extensions = currentSelectionExtensions
         for index in extensions.indices { update(&extensions[index]) }
 
         // The displayed union can combine overlapping ranges. Keep their original anchors
         // and active ends separate so reversing the movement can separate the ranges again.
-        applyEditorSelections(extensions.map(\.range), upstream: upstreamPositions(in: extensions.map(\.active)))
-        selectionExtensions = extensions
+        applySelectionExtensions(extensions)
         if let active = extensions.first?.active { scrollRangeToVisible(active.range) }
         return true
     }
@@ -2479,6 +2513,28 @@ final class EditorTextView: NSTextView {
         return moveMultipleSelections(forward: forward) { lineEdgeInsertion(from: $0, forward: forward) }
     }
 
+    private func moveMultipleSelectionsToVisualLineEdge(right: Bool, extending: Bool = false) -> Bool {
+        if extending {
+            return extendMultipleSelections { active in
+                let forward = visualLineEdgeIsLogicalEnd(from: active.location, right: right, affinity: active.affinity)
+                return lineEdgeInsertion(from: active.location, forward: forward, affinity: active.affinity)
+            }
+        }
+        return moveMultipleSelections { range in
+            let forward = visualLineEdgeIsLogicalEnd(from: range.location, right: right,
+                                                      affinity: caretAffinity(at: range.location))
+            return lineEdgeInsertion(from: forward ? NSMaxRange(range) : range.location, forward: forward)
+        }
+    }
+
+    private func visualLineEdgeIsLogicalEnd(from location: Int, right: Bool, affinity: NSSelectionAffinity) -> Bool {
+        guard let caret = caretRect(at: location, affinity: affinity), let row = selectionRow(atY: caret.midY)
+        else { return right }
+        let offsets = visualInsertionLocations(in: row)
+        guard let first = offsets.first, let last = offsets.last else { return right }
+        return right != (first > last)
+    }
+
     private func moveMultipleSelectionsToParagraphEdge(forward: Bool, extending: Bool = false,
                                                        acrossParagraphs: Bool = false) -> Bool {
         guard let source = textStorage?.mutableString else { return false }
@@ -2502,9 +2558,13 @@ final class EditorTextView: NSTextView {
     }
 
     private func moveMultipleSelections(forward: Bool, to insertion: (Int) -> SelectionInsertion) -> Bool {
+        moveMultipleSelections { insertion(forward ? NSMaxRange($0) : $0.location) }
+    }
+
+    private func moveMultipleSelections(to insertion: (NSRange) -> SelectionInsertion) -> Bool {
         let ranges = editorSelectedRanges
         guard !hasMarkedText(), ranges.count > 1 else { return false }
-        let targets = ranges.map { insertion(forward ? NSMaxRange($0) : $0.location) }
+        let targets = ranges.map(insertion)
         applyEditorSelections(targets.map(\.range), upstream: upstreamPositions(in: targets))
         scrollRangeToVisible(selectedRange())
         return true
