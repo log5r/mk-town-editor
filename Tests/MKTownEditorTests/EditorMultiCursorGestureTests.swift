@@ -101,6 +101,42 @@ final class EditorMultiCursorGestureTests: XCTestCase {
         XCTAssertEqual(view.editorSelectedRanges, ends.prefix(3).map(caret))
     }
 
+    func testHorizontalMovementUsesVisualOrderForRightToLeftText() {
+        let (view, window) = editor("abc אבגד def\nאבגד")
+        defer { window.contentView = nil }
+        view.setEditorSelectedRanges([caret(4), caret(15)])
+
+        view.moveRight(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [caret(7), caret(14)])
+        view.moveLeft(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [caret(4), caret(15)])
+
+        view.moveWordRight(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [caret(8), caret(13)])
+        view.moveWordLeft(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [caret(4), caret(17)])
+
+        view.setEditorSelectedRanges([caret(4), caret(15)])
+        view.moveForward(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [caret(5), caret(16)])
+        view.moveBackward(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [caret(4), caret(15)])
+    }
+
+    func testHorizontalMovementCollapsesMixedDirectionSelectionAtItsPaintedEdge() {
+        let (view, window) = editor("abc אבגד def\nאבגד")
+        defer { window.contentView = nil }
+        let selections = [NSRange(location: 4, length: 3), caret(15)]
+
+        view.setEditorSelectedRanges(selections)
+        view.moveRight(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [caret(8), caret(14)])
+
+        view.setEditorSelectedRanges(selections)
+        view.moveLeft(nil)
+        XCTAssertEqual(view.editorSelectedRanges, [caret(7), caret(16)])
+    }
+
     private func caret(_ location: Int) -> NSRange { NSRange(location: location, length: 0) }
 
     private func editor(_ source: String, width: CGFloat = 400) -> (EditorTextView, NSWindow) {

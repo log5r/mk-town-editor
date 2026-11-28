@@ -112,6 +112,32 @@ final class EditorMultiCursorEditingTests: XCTestCase {
         XCTAssertEqual(view.string.utf16.map { $0 }, source.utf16.map { $0 })
     }
 
+    func testDecomposingBackspaceAppliesEachReplacementAndPreservesMixedNewlines() throws {
+        let original = Data("ば\r\n\n한\r\n".utf8)
+        var document = try MarkdownDocument(data: original)
+        let binding = Binding(get: { document }, set: { document = $0 })
+        let (view, window) = makeEditor(document.text)
+        defer { window.contentView = nil }
+        let coordinator = MarkdownTextEditor.Coordinator(text: binding.text, model: MarkdownEditorModel(),
+                                                         document: binding)
+        coordinator.textView = view
+        view.delegate = coordinator
+        view.setEditorSelectedRanges(carets(1, 2, 4))
+
+        view.doCommand(by: #selector(NSResponder.deleteBackwardByDecomposingPreviousCharacter(_:)))
+
+        let edited = Data("は\n\u{1112}\u{1161}\r\n".utf8)
+        XCTAssertEqual(Data(view.string.utf8), Data("は\n\u{1112}\u{1161}\n".utf8))
+        XCTAssertEqual(try document.encodedData(), edited)
+        XCTAssertEqual(view.editorSelectedRanges, carets(1, 4))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(try document.encodedData(), original)
+        manager.redo()
+        XCTAssertEqual(try document.encodedData(), edited)
+        withExtendedLifetime(coordinator) {}
+    }
+
     func testForwardDeletionCoalescesAdjacentRanges() throws {
         let (view, window) = makeEditor("abcd ef")
         defer { window.contentView = nil }

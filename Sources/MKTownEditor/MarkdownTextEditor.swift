@@ -370,9 +370,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             if !undoing, let edit = editor.pendingMultipleEdit,
                previousFormat.hasMixedNewlines || edit.preservingNewlines {
                 var edited = updated
-                if edited.replaceText(in: edit.ranges, with: edit.replacement,
-                                      preservingNewlines: edit.preservingNewlines),
-                   MarkdownTextFormat.identicalText(edited.text, source) {
+                if edit.apply(to: &edited, source: source) {
                     updated = edited
                 } else {
                     updated.text = source
@@ -1129,7 +1127,7 @@ final class EditorTextView: NSTextView {
     private var pendingCharacterEdit: (range: NSRange, delta: Int)?
     fileprivate var approvedEdit: (range: NSRange, replacement: String)?
     fileprivate var pendingPaste: (raw: String, preserve: Bool)?
-    fileprivate var pendingMultipleEdit: (ranges: [NSRange], replacement: String, preservingNewlines: Bool)?
+    fileprivate var pendingMultipleEdit: MultipleSelectionNewlineEdit?
     private(set) var sourceRevision = 0
     private(set) var sourceReadCount = 0
     private let highlightPresentation = EditorHighlightPresentation()
@@ -1900,29 +1898,60 @@ final class EditorTextView: NSTextView {
         return true
     }
 
+    fileprivate struct MultipleSelectionNewlineEdit {
+        let ranges: [NSRange]
+        let replacement: String
+        let preservingNewlines: Bool
+        var sourceBeforeDecomposing: String? = nil
+
+        func apply(to document: inout MarkdownDocument, source: String) -> Bool {
+            if let sourceBeforeDecomposing,
+               !MarkdownTextFormat.identicalText(document.text, sourceBeforeDecomposing) { return false }
+            guard document.replaceText(in: ranges, with: replacement,
+                                       preservingNewlines: preservingNewlines) else { return false }
+            if sourceBeforeDecomposing != nil {
+                // Decomposition only changes newlines when an entire selection or grapheme was removed.
+                guard document.text.utf8.lazy.filter({ $0 == 10 }).count == source.utf8.lazy.filter({ $0 == 10 }).count
+                else { return false }
+                document.text = source
+                return true
+            }
+            return MarkdownTextFormat.identicalText(document.text, source)
+        }
+    }
+
+    private typealias SelectionReplacement = (range: NSRange, value: String)
+
     @discardableResult
     private func replaceMultipleSelections(in proposed: [NSRange], with raw: String,
                                            preservingNewlines: Bool = false) -> Bool {
-        guard let storage = textStorage else { return false }
         let ranges = MarkdownMultipleSelections.normalized(proposed)
         let value = MarkdownTextFormat.normalizedText(raw)
-        let replaced = ranges.filter { $0.length > 0 || !value.isEmpty }
+        return replaceMultipleSelections(ranges.map { ($0, value) }, newlineEdit: MultipleSelectionNewlineEdit(
+            ranges: ranges.filter { $0.length > 0 || !value.isEmpty }, replacement: raw,
+            preservingNewlines: preservingNewlines))
+    }
+
+    @discardableResult
+    private func replaceMultipleSelections(_ edits: [SelectionReplacement], newlineEdit: MultipleSelectionNewlineEdit) -> Bool {
+        guard let storage = textStorage else { return false }
+        let replaced = edits.filter { $0.range.length > 0 || !$0.value.isEmpty }
         guard !replaced.isEmpty else { return false }
         breakUndoCoalescing()
-        guard shouldChangeText(inRanges: replaced.map(NSValue.init(range:)),
-                               replacementStrings: Array(repeating: value, count: replaced.count)) else { return false }
+        guard shouldChangeText(inRanges: replaced.map { NSValue(range: $0.range) },
+                               replacementStrings: replaced.map { $0.value }) else { return false }
         approvedEdit = nil
         pendingCharacterEdit = nil
-        pendingMultipleEdit = (replaced, raw, preservingNewlines)
+        pendingMultipleEdit = newlineEdit
         defer { pendingMultipleEdit = nil }
         storage.beginEditing()
-        for range in replaced.reversed() { replaceEditorCharacters(in: range, with: value) }
+        for edit in replaced.reversed() { replaceEditorCharacters(in: edit.range, with: edit.value) }
         storage.endEditing()
         var offset = 0
-        let length = value.utf16.count
-        let carets = ranges.map { range in
-            let caret = NSRange(location: range.location + offset + length, length: 0)
-            offset += length - range.length
+        let carets = edits.map { edit in
+            let length = edit.value.utf16.count
+            let caret = NSRange(location: edit.range.location + offset + length, length: 0)
+            offset += length - edit.range.length
             return caret
         }
         setEditorSelectedRanges(carets)
@@ -1933,6 +1962,37 @@ final class EditorTextView: NSTextView {
 
     override func deleteBackward(_ sender: Any?) {
         if !deleteAtMultipleSelections(forward: false) { super.deleteBackward(sender) }
+    }
+
+    override func deleteBackwardByDecomposingPreviousCharacter(_ sender: Any?) {
+        guard let ranges = rangesForMultipleEdit else { return super.deleteBackwardByDecomposingPreviousCharacter(sender) }
+        let original = sourceText
+        let source = original as NSString
+        var edits: [SelectionReplacement] = []
+        for selection in ranges {
+            let edit = decomposingDeletion(at: selection, in: source)
+            if let last = edits.last, NSMaxRange(last.range) > edit.range.location {
+                // A text selection takes precedence when another caret would modify the same text.
+                edits[edits.count - 1] = (NSUnionRange(last.range, edit.range), "")
+            } else {
+                edits.append(edit)
+            }
+        }
+        let deletions = edits.filter { $0.range.length > 0 && $0.value.isEmpty }.map { $0.range }
+        replaceMultipleSelections(edits, newlineEdit: MultipleSelectionNewlineEdit(
+            ranges: deletions, replacement: "", preservingNewlines: false, sourceBeforeDecomposing: original))
+    }
+
+    private func decomposingDeletion(at selection: NSRange, in source: NSString) -> SelectionReplacement {
+        guard selection.length == 0, selection.location > 0, selection.location <= source.length
+        else { return (selection, "") }
+        let range = source.rangeOfComposedCharacterSequence(at: selection.location - 1)
+        guard NSMaxRange(range) == selection.location else { return (selection, "") }
+        let previous = source.substring(with: range)
+        if previous == "\r\n" { return (range, "") }
+        var decomposed = previous.decomposedStringWithCanonicalMapping
+        decomposed.unicodeScalars.removeLast()
+        return (range, MarkdownTextFormat.normalizedText(decomposed))
     }
 
     override func deleteForward(_ sender: Any?) {
@@ -1999,11 +2059,11 @@ final class EditorTextView: NSTextView {
     }
 
     override func moveLeft(_ sender: Any?) {
-        if !moveMultipleSelectionsHorizontally(forward: false) { super.moveLeft(sender) }
+        if !moveMultipleSelectionsVisually(right: false) { super.moveLeft(sender) }
     }
 
     override func moveRight(_ sender: Any?) {
-        if !moveMultipleSelectionsHorizontally(forward: true) { super.moveRight(sender) }
+        if !moveMultipleSelectionsVisually(right: true) { super.moveRight(sender) }
     }
 
     override func moveBackward(_ sender: Any?) {
@@ -2015,11 +2075,11 @@ final class EditorTextView: NSTextView {
     }
 
     override func moveWordLeft(_ sender: Any?) {
-        if !moveMultipleSelectionsHorizontally(forward: false, byWord: true) { super.moveWordLeft(sender) }
+        if !moveMultipleSelectionsVisually(right: false, byWord: true) { super.moveWordLeft(sender) }
     }
 
     override func moveWordRight(_ sender: Any?) {
-        if !moveMultipleSelectionsHorizontally(forward: true, byWord: true) { super.moveWordRight(sender) }
+        if !moveMultipleSelectionsVisually(right: true, byWord: true) { super.moveWordRight(sender) }
     }
 
     override func moveWordBackward(_ sender: Any?) {
@@ -2074,6 +2134,115 @@ final class EditorTextView: NSTextView {
         })
         scrollRangeToVisible(selectedRange())
         return true
+    }
+
+    private func moveMultipleSelectionsVisually(right: Bool, byWord: Bool = false) -> Bool {
+        let ranges = editorSelectedRanges
+        guard !hasMarkedText(), ranges.count > 1, let storage = textStorage else { return false }
+        var cachedLocations: [NSRange: [Int]] = [:]
+        func locations(in row: SelectionRow) -> [Int] {
+            if let cached = cachedLocations[row.range] { return cached }
+            let locations = visualInsertionLocations(in: row)
+            cachedLocations[row.range] = locations
+            return locations
+        }
+        let targets = ranges.map {
+            visualHorizontalTarget(for: $0, right: right, byWord: byWord, storage: storage, locations: locations)
+        }
+        applyEditorSelections(targets.map(\.range), upstream: upstreamPositions(in: targets))
+        scrollRangeToVisible(selectedRange())
+        return true
+    }
+
+    private func visualInsertionLocations(in row: SelectionRow) -> [Int] {
+        let start = row.range.location
+        guard row.range.length > 0 else { return [start] }
+        let content = start...NSMaxRange(row.range)
+        return lineInsertionPoints(at: start, inDisplayOrder: true).map(\.location).filter { content.contains($0) }
+    }
+
+    private func visualHorizontalTarget(for range: NSRange, right: Bool, byWord: Bool, storage: NSTextStorage,
+                                        locations: (SelectionRow) -> [Int]) -> SelectionInsertion {
+        let affinity = caretAffinity(at: range.location)
+        let source = storage.mutableString
+        func logicalTarget(forward: Bool) -> SelectionInsertion {
+            let edge = forward ? NSMaxRange(range) : range.location
+            let offset = range.length > 0 && !byWord ? edge
+                : horizontalCursorLocation(from: edge, forward: forward, byWord: byWord, source: source)
+            return SelectionInsertion(location: offset, affinity: affinity)
+        }
+        guard let caret = caretRect(at: range.location, affinity: affinity), let row = selectionRow(atY: caret.midY) else {
+            return logicalTarget(forward: right)
+        }
+        let offsets = locations(row)
+        guard var position = offsets.firstIndex(of: range.location) else { return logicalTarget(forward: right) }
+        let forward = right != ((offsets.first ?? 0) > (offsets.last ?? 0))
+
+        if range.length > 0 {
+            guard let end = offsets.firstIndex(of: NSMaxRange(range)) else { return logicalTarget(forward: forward) }
+            position = right ? max(position, end) : min(position, end)
+            if !byWord {
+                let location = visualSelectionEdge(of: range, in: row, right: right) ?? offsets[position]
+                return SelectionInsertion(location: location, affinity: affinity)
+            }
+        }
+
+        let step = right ? 1 : -1
+        let following = stride(from: position + step, to: right ? offsets.count : -1, by: step)
+        if byWord {
+            let stops = visualWordStops(in: row, offsets: offsets, storage: storage, right: right)
+            if let next = following.first(where: { stops.contains(offsets[$0]) }) {
+                return SelectionInsertion(location: offsets[next], affinity: affinity)
+            }
+            return logicalTarget(forward: forward)
+        }
+        let next = position + step
+        if offsets.indices.contains(next) {
+            return SelectionInsertion(location: offsets[next], affinity: affinity)
+        }
+
+        // Continue from the opposite visual edge of the adjacent display line. A soft wrap
+        // shares an insertion offset with the current line, so skip that duplicate offset.
+        let y = forward ? row.rect.maxY : row.rect.minY - 0.5
+        if let adjacent = selectionRow(atY: y), adjacent.rect.minY != row.rect.minY {
+            let adjacentOffsets = locations(adjacent)
+            let candidate = right ? adjacentOffsets.first(where: { $0 != offsets[position] })
+                : adjacentOffsets.last(where: { $0 != offsets[position] })
+            if let candidate { return SelectionInsertion(location: candidate, affinity: affinity) }
+        }
+        return SelectionInsertion(location: offsets[position], affinity: affinity)
+    }
+
+    private func visualSelectionEdge(of range: NSRange, in row: SelectionRow, right: Bool) -> Int? {
+        guard let layoutManager, let textContainer else { return nil }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        var paintedBounds = NSRect.null
+        layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs,
+            in: textContainer) { rect, _ in paintedBounds = paintedBounds.union(rect) }
+        guard !paintedBounds.isNull else { return nil }
+        // At a bidi boundary, the primary insertion at the painted edge can have a
+        // different offset from the logical selection endpoint.
+        let fragmentX = row.rect.minX - textContainerOrigin.x
+        let edge = (right ? paintedBounds.maxX : paintedBounds.minX) - fragmentX
+        return lineInsertionPoints(at: row.range.location, inDisplayOrder: true)
+            .min { abs($0.x - edge) < abs($1.x - edge) }?.location
+    }
+
+    private func visualWordStops(in row: SelectionRow, offsets: [Int], storage: NSTextStorage, right: Bool) -> Set<Int> {
+        let displayOrder = Dictionary(offsets.enumerated().map { ($0.element, $0.offset) },
+                                      uniquingKeysWith: { first, _ in first })
+        var stops: Set<Int> = []
+        var offset = row.range.location
+        while offset < NSMaxRange(row.range) {
+            let end = storage.nextWord(from: offset, forward: true)
+            guard end > offset, end <= NSMaxRange(row.range) else { break }
+            let start = storage.nextWord(from: end, forward: false)
+            if let left = displayOrder[start], let rightEdge = displayOrder[end] {
+                stops.insert(right == (left < rightEdge) ? end : start)
+            }
+            offset = end
+        }
+        return stops
     }
 
     private func moveMultipleSelectionsVertically(direction: Int) -> Bool {
@@ -2573,15 +2742,22 @@ final class EditorTextView: NSTextView {
 
         // A soft-wrap offset has two positions. TextKit's input-client rectangle uses the
         // primary selection's affinity, so look up the desired fragment for a secondary caret.
+        guard let point = lineInsertionPoints(at: character).first(where: { $0.location == location }) else {
+            return nativeRect
+        }
+        return NSRect(x: row.minX + point.x, y: row.minY, width: 0, height: row.height)
+    }
+
+    private func lineInsertionPoints(at character: Int, inDisplayOrder: Bool = false) -> [(location: Int, x: CGFloat)] {
+        guard let layoutManager else { return [] }
         let count = layoutManager.getLineFragmentInsertionPoints(forCharacterAt: character, alternatePositions: false,
-            inDisplayOrder: false, positions: nil, characterIndexes: nil)
-        guard count > 0 else { return nativeRect }
+            inDisplayOrder: inDisplayOrder, positions: nil, characterIndexes: nil)
+        guard count > 0 else { return [] }
         var positions = [CGFloat](repeating: 0, count: count)
         var indexes = [Int](repeating: 0, count: count)
         layoutManager.getLineFragmentInsertionPoints(forCharacterAt: character, alternatePositions: false,
-            inDisplayOrder: false, positions: &positions, characterIndexes: &indexes)
-        guard let index = indexes.firstIndex(of: location) else { return nativeRect }
-        return NSRect(x: row.minX + positions[index], y: row.minY, width: 0, height: row.height)
+            inDisplayOrder: inDisplayOrder, positions: &positions, characterIndexes: &indexes)
+        return zip(indexes, positions).map { (location: $0.0, x: $0.1) }
     }
 
     func dropInsertionLocation(for windowPoint: NSPoint) -> Int {
