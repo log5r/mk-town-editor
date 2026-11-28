@@ -104,8 +104,7 @@ enum MarkdownMultipleSelections {
         for range in sorted {
             if let last = ranges.last {
                 if range == last { continue }
-                if range.location < NSMaxRange(last) ||
-                    (range.location == NSMaxRange(last) && range.length > 0 && last.length > 0) {
+                if range.location < NSMaxRange(last) {
                     ranges[ranges.count - 1] = NSUnionRange(last, range)
                     continue
                 }

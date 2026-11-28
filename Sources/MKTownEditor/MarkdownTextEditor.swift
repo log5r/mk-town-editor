@@ -981,7 +981,7 @@ extension NSTextView {
     var editorSource: String { (self as? EditorTextView)?.sourceText ?? string }
 
     var editorSelectedRanges: [NSRange] {
-        (self as? EditorTextView)?.selectionsWithCarets ?? selectedRanges.map(\.rangeValue)
+        (self as? EditorTextView)?.projectedSelections ?? selectedRanges.map(\.rangeValue)
     }
 
     func setEditorSelectedRanges(_ ranges: [NSRange], affinity: NSSelectionAffinity = .downstream) {
@@ -1133,8 +1133,9 @@ final class EditorTextView: NSTextView {
     private(set) var sourceRevision = 0
     private(set) var sourceReadCount = 0
     private let highlightPresentation = EditorHighlightPresentation()
-    // TextKit 1 accepts only one range if any insertion point has zero length.
-    fileprivate private(set) var selectionsWithCarets: [NSRange]?
+    // TextKit 1 drops extra insertion points and merges adjacent ranges. Keep the editor's
+    // complete selection while projecting its first range onto the native view.
+    fileprivate private(set) var projectedSelections: [NSRange]?
     private var upstreamCarets: Set<Int> = []
     private var verticalCursorX: CGFloat?
     private var verticalMovementColumns: [Int: CGFloat] = [:]
@@ -1697,16 +1698,16 @@ final class EditorTextView: NSTextView {
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         let oldNative = selectedRanges
-        let oldCarets = selectionsWithCarets
-        selectionsWithCarets = nil
+        let oldProjection = projectedSelections
+        projectedSelections = nil
         upstreamCarets.removeAll()
-        if ranges != oldNative || oldCarets != nil || affinity != selectionAffinity {
+        if ranges != oldNative || oldProjection != nil || affinity != selectionAffinity {
             verticalCursorX = nil
             verticalMovementColumns.removeAll()
         }
         if ranges != oldNative { firstPeriodSpace = nil }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
-        if oldCarets != nil { needsDisplay = true }
+        if oldProjection != nil { needsDisplay = true }
     }
 
     fileprivate func applyEditorSelections(_ ranges: [NSRange], affinity: NSSelectionAffinity = .downstream,
@@ -1721,12 +1722,15 @@ final class EditorTextView: NSTextView {
         verticalCursorX = nil
         verticalMovementColumns.removeAll()
         firstPeriodSpace = nil
-        if selections.count > 1, selections.contains(where: { $0.length == 0 }) {
-            selectionsWithCarets = selections
+        let hasAdjacentRanges = zip(selections, selections.dropFirst()).contains {
+            NSMaxRange($0.0) == $0.1.location
+        }
+        if selections.count > 1, hasAdjacentRanges || selections.contains(where: { $0.length == 0 }) {
+            projectedSelections = selections
             upstreamCarets = upstream
             super.setSelectedRanges([NSValue(range: first)], affinity: primaryAffinity, stillSelecting: false)
         } else {
-            selectionsWithCarets = nil
+            projectedSelections = nil
             upstreamCarets.removeAll()
             super.setSelectedRanges(selections.map(NSValue.init(range:)), affinity: primaryAffinity, stillSelecting: false)
         }
@@ -1734,7 +1738,7 @@ final class EditorTextView: NSTextView {
     }
 
     private var effectiveUpstreamCarets: Set<Int> {
-        if selectionsWithCarets != nil { return upstreamCarets }
+        if projectedSelections != nil { return upstreamCarets }
         let range = selectedRange()
         return range.length == 0 && selectionAffinity == .upstream ? [range.location] : []
     }
@@ -2190,31 +2194,31 @@ final class EditorTextView: NSTextView {
     }
 
     override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        guard let selectionsWithCarets else { return super.writablePasteboardTypes }
-        return selectionsWithCarets.contains(where: { $0.length > 0 }) ? [.string] : []
+        guard let projectedSelections else { return super.writablePasteboardTypes }
+        return projectedSelections.contains(where: { $0.length > 0 }) ? [.string] : []
     }
 
     override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard let selectionsWithCarets else { return super.writeSelection(to: pasteboard, type: type) }
+        guard let projectedSelections else { return super.writeSelection(to: pasteboard, type: type) }
         guard type == .string,
               let text = MarkdownMultipleSelections.clipboardText(in: sourceText,
-                   selections: selectionsWithCarets, separator: "") else { return false }
+                   selections: projectedSelections, separator: "") else { return false }
         return pasteboard.setString(text, forType: type)
     }
 
     override func copy(_ sender: Any?) {
-        guard selectionsWithCarets != nil else { return super.copy(sender) }
-        copySelectionsWithCarets()
+        guard projectedSelections != nil else { return super.copy(sender) }
+        copyProjectedSelections()
     }
 
     override func cut(_ sender: Any?) {
-        guard selectionsWithCarets != nil else { return super.cut(sender) }
-        guard let ranges = rangesForMultipleEdit, copySelectionsWithCarets() else { return }
+        guard projectedSelections != nil else { return super.cut(sender) }
+        guard let ranges = rangesForMultipleEdit, copyProjectedSelections() else { return }
         replaceMultipleSelections(in: ranges, with: "")
     }
 
     @discardableResult
-    private func copySelectionsWithCarets() -> Bool {
+    private func copyProjectedSelections() -> Bool {
         let types = writablePasteboardTypes
         guard !types.isEmpty else { return false }
         return writeSelection(to: imagePasteboard, types: types)
@@ -2360,10 +2364,10 @@ final class EditorTextView: NSTextView {
         drawPlaceholder()
         drawInvisibles(in: dirtyRect)
         if window?.firstResponder === self, window?.isKeyWindow == true,
-           let selectionsWithCarets, let visible = selectionLocations(in: dirtyRect) {
+           let projectedSelections, let visible = selectionLocations(in: dirtyRect) {
             insertionPointColor.setFill()
             let width = 1 / (window?.backingScaleFactor ?? 1)
-            for range in selectionsWithCarets.dropFirst() where range.length == 0 && visible.contains(range.location) {
+            for range in projectedSelections.dropFirst() where range.length == 0 && visible.contains(range.location) {
                 if var caret = caretRect(at: range.location, affinity: caretAffinity(at: range.location)) {
                     caret.size.width = width
                     caret.intersection(dirtyRect).fill()
@@ -2428,7 +2432,7 @@ final class EditorTextView: NSTextView {
     }
 
     private func drawAdditionalSelectionOutlines(in dirtyRect: NSRect) {
-        guard let selectionsWithCarets, let layoutManager, let textContainer,
+        guard let projectedSelections, let layoutManager, let textContainer,
               let locations = selectionLocations(in: dirtyRect) else { return }
         let visible = NSRange(location: locations.lowerBound, length: locations.upperBound - locations.lowerBound)
         let active = window?.firstResponder === self && window?.isKeyWindow == true
@@ -2441,7 +2445,7 @@ final class EditorTextView: NSTextView {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSBezierPath(rect: dirtyRect).addClip()
-        for range in selectionsWithCarets.dropFirst() {
+        for range in projectedSelections.dropFirst() {
             let intersection = NSIntersectionRange(range, visible)
             guard intersection.length > 0 else { continue }
             let glyphs = layoutManager.glyphRange(forCharacterRange: intersection, actualCharacterRange: nil)
@@ -2541,7 +2545,7 @@ final class EditorTextView: NSTextView {
     }
 
     private func caretAffinity(at location: Int) -> NSSelectionAffinity {
-        if selectionsWithCarets == nil { return selectionAffinity }
+        if projectedSelections == nil { return selectionAffinity }
         return upstreamCarets.contains(location) ? .upstream : .downstream
     }
 
@@ -2674,10 +2678,10 @@ final class EditorTextView: NSTextView {
     }
 
     private func clipboardAvailability(for action: Selector?) -> Bool? {
-        guard let selectionsWithCarets else { return nil }
+        guard let projectedSelections else { return nil }
         switch action {
-        case #selector(copy(_:)): return selectionsWithCarets.contains(where: { $0.length > 0 })
-        case #selector(cut(_:)): return isEditable && selectionsWithCarets.contains(where: { $0.length > 0 })
+        case #selector(copy(_:)): return projectedSelections.contains(where: { $0.length > 0 })
+        case #selector(cut(_:)): return isEditable && projectedSelections.contains(where: { $0.length > 0 })
         default: return nil
         }
     }

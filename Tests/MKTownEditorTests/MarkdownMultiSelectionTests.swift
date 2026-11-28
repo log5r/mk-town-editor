@@ -75,12 +75,12 @@ final class MarkdownMultiSelectionTests: XCTestCase {
         XCTAssertEqual(MarkdownMultipleSelections.togglingCaret(at: 4, in: added), [selection])
     }
 
-    func testAddingSelectionUnitesOverlapsAndKeepsDisjointCarets() {
+    func testAddingSelectionUnitesOverlapsAndKeepsDisjointCaretsAndAdjacentRanges() {
         let caret = NSRange(location: 1, length: 0)
         let selections = [caret, NSRange(location: 4, length: 3), NSRange(location: 8, length: 0),
                           NSRange(location: 9, length: 2)]
         let added = MarkdownMultipleSelections.adding(NSRange(location: 5, length: 4), to: selections)
-        XCTAssertEqual(added, [caret, NSRange(location: 4, length: 7)])
+        XCTAssertEqual(added, [caret, NSRange(location: 4, length: 5), NSRange(location: 9, length: 2)])
         XCTAssertEqual(MarkdownMultipleSelections.adding(caret, to: added), added)
         XCTAssertEqual(MarkdownMultipleSelections.adding(NSRange(location: 4, length: 0), to: added), added)
     }
@@ -109,6 +109,25 @@ final class MarkdownMultiSelectionModelTests: XCTestCase {
         XCTAssertEqual(view.selectedRanges.map(\.rangeValue),
                        [NSRange(location: 0, length: 4), NSRange(location: 9, length: 4)])
         XCTAssertFalse(EditorCommand.quote.canExecute(in: model))
+    }
+
+    func testNextOccurrenceCommandKeepsAdjacentMatchesSeparateInEditor() {
+        let view = EditorTextView()
+        view.string = "aaaa"
+        let model = MarkdownEditorModel()
+        model.connect(view)
+        let first = NSRange(location: 0, length: 1)
+        let second = NSRange(location: 1, length: 1)
+        let third = NSRange(location: 2, length: 1)
+        view.setSelectedRange(first)
+
+        model.addNextOccurrence()
+        XCTAssertEqual(view.editorSelectedRanges, [first, second])
+        XCTAssertEqual(view.selectedRange(), first)
+
+        model.addNextOccurrence()
+        XCTAssertEqual(view.editorSelectedRanges, [first, second, third])
+        XCTAssertTrue(model.canExecuteMultiSelectionCommand)
     }
 
     func testMultipleFormattingUsesOneUndoAndKeepsMultipleSelections() {

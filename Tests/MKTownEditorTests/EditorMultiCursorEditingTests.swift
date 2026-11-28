@@ -21,6 +21,34 @@ final class EditorMultiCursorEditingTests: XCTestCase {
         XCTAssertEqual(view.string, "🙂 and 🙂")
     }
 
+    func testTypingReplacesEachAdjacentOccurrenceAndRoundTripsUndo() throws {
+        let (view, window) = makeEditor("aaaa")
+        defer { window.contentView = nil }
+        let model = MarkdownEditorModel()
+        model.connect(view)
+        let ranges = (0..<4).map { NSRange(location: $0, length: 1) }
+        view.setSelectedRange(ranges[0])
+
+        for count in 2...ranges.count {
+            XCTAssertTrue(EditorCommand.selectNextOccurrence.canExecute(in: model))
+            EditorCommand.selectNextOccurrence.perform(on: model)
+            XCTAssertEqual(view.editorSelectedRanges, Array(ranges.prefix(count)))
+        }
+        XCTAssertFalse(EditorCommand.selectNextOccurrence.canExecute(in: model))
+
+        view.insertText("XY", replacementRange: NSRange(location: NSNotFound, length: 0))
+
+        XCTAssertEqual(view.string, "XYXYXYXY")
+        XCTAssertEqual(view.editorSelectedRanges, carets(2, 4, 6, 8))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(view.string, "aaaa")
+        assertSelectionsInBounds(in: view)
+        manager.redo()
+        XCTAssertEqual(view.string, "XYXYXYXY")
+        assertSelectionsInBounds(in: view)
+    }
+
     func testSuccessiveTypingAtCaretsHasSeparateUndoAndRedoWithValidRanges() {
         let (view, window) = makeEditor("a\nb")
         defer { window.contentView = nil }
@@ -97,6 +125,9 @@ final class EditorMultiCursorEditingTests: XCTestCase {
         let manager = try XCTUnwrap(view.undoManager)
         manager.undo()
         XCTAssertEqual(view.string, "abcd ef")
+        manager.redo()
+        XCTAssertEqual(view.string, "d e")
+        assertSelectionsInBounds(in: view)
     }
 
     func testDeleteToEndOfParagraphKeepsOrDeletesTerminatorsDependingOnCaretLocation() throws {
