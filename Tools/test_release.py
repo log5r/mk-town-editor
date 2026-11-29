@@ -49,6 +49,10 @@ elif name == 'xcodebuild':
            struct.pack('>IIIII', 0x0100000c, 0, 48, 32, 0) +
            struct.pack('>IIIII', 0x01000007, 3, 80, 32, 0) + arm64 + x86_64)
     (app / 'MacOS/MKTownEditor').write_bytes(arm64 if os.environ.get('THIN_ARCHIVE') else fat)
+    if not os.environ.get('MISSING_HELPER'):
+        helper = app / 'MacOS/mktown-open'
+        helper.write_bytes(arm64 if os.environ.get('THIN_HELPER') else fat)
+        helper.chmod(0o755)
     source = next(a.split('=', 1)[1] for a in args if a.startswith('INFOPLIST_FILE='))
     (app / 'Info.plist').write_bytes(pathlib.Path(source).read_bytes())
     if os.environ.get('ARCHIVE_VERSION'):
@@ -63,7 +67,10 @@ elif name == 'codesign' and args[0] == '--display':
     signature = ['Authority=Developer ID Application: Test',
                  'TeamIdentifier=' + os.environ['APPLE_TEAM_ID'],
                  'flags=0x10000(runtime)', 'Timestamp=Oct 10, 2026']
-    print('\n'.join(s for s in signature if os.environ.get('OMIT_SIGNATURE', '!') not in s), file=sys.stderr)
+    omit = os.environ.get('OMIT_SIGNATURE', '!')
+    if pathlib.Path(args[-1]).name == 'mktown-open':
+        omit = os.environ.get('OMIT_HELPER_SIGNATURE', omit)
+    print('\n'.join(s for s in signature if omit not in s), file=sys.stderr)
 elif name == 'xcrun':
     if args[:2] == ['notarytool', 'submit']:
         print(json.dumps({'id': 'test-submission', 'status': os.environ.get('NOTARY_STATUS', 'Accepted')}))
@@ -136,6 +143,8 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(info['CFBundleShortVersionString'], '1.2.3')
             self.assertEqual(info['CFBundleVersion'], '42')
             self.assertEqual(archive.read(prefix + 'MKTownEditor.app/Contents/stapled-ticket'), b'ticket')
+            helper = archive.getinfo(prefix + 'MKTownEditor.app/Contents/MacOS/mktown-open')
+            self.assertTrue((helper.external_attr >> 16) & 0o111)
             self.assertIn(prefix + 'LICENSE.txt', archive.namelist())
             self.assertIn(prefix + 'ThirdPartyLicenses.md', archive.namelist())
             self.assertEqual(archive.read(prefix + 'SwiftMath-LICENSE.txt'), b'MIT license fixture for SwiftMath')
@@ -169,12 +178,31 @@ class ReleaseTests(unittest.TestCase):
         lipo.symlink_to('/usr/bin/lipo')
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
-        shutil.rmtree(self.output)
-        self.log.unlink()
-        self.environment['THIN_ARCHIVE'] = '1'
-        self.assertNotEqual(self.run_script().returncode, 0)
+        for key in ('THIN_ARCHIVE', 'THIN_HELPER'):
+            with self.subTest(key=key):
+                shutil.rmtree(self.output)
+                self.log.unlink()
+                self.environment[key] = '1'
+                self.assertNotEqual(self.run_script().returncode, 0)
+                self.assertFalse(any(call[0] == 'xcrun' for call in self.calls()))
+                self.assertFalse(self.asset().exists())
+                self.assert_cleaned_up()
+                self.environment.pop(key)
+
+    def test_missing_helper_prevents_notarization(self):
+        self.environment['MISSING_HELPER'] = '1'
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('missing the mktown-open executable', result.stderr)
         self.assertFalse(any(call[0] == 'xcrun' for call in self.calls()))
-        self.assertFalse(self.asset().exists())
+        self.assert_cleaned_up()
+
+    def test_helper_signature_must_satisfy_the_same_notarization_requirements(self):
+        self.environment['OMIT_HELPER_SIGNATURE'] = 'runtime'
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('mktown-open must have Developer ID signing', result.stderr)
+        self.assertFalse(any(call[0] == 'xcrun' for call in self.calls()))
         self.assert_cleaned_up()
 
     def test_each_missing_secret_fails_before_building(self):

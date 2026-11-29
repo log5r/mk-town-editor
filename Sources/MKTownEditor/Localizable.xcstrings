@@ -14956,6 +14956,46 @@
           }
         }
       }
+    },
+    "コマンドライン" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command Line"
+          }
+        }
+      }
+    },
+    "インストールコマンドをコピー" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Install Command"
+          }
+        }
+      }
+    },
+    "コピーしたコマンドをターミナルで実行すると、~/.local/bin にシンボリックリンクを作成します。新しいターミナルでも使うには、末尾の export 行を ~/.zshrc などのシェル設定に追加してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run the copied command in Terminal to create a symbolic link in ~/.local/bin. To use it in new Terminal sessions, add the last export line to your shell configuration, such as ~/.zshrc."
+          }
+        }
+      }
+    },
+    "このビルドには mktown-open が含まれていません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build doesn’t include mktown-open."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

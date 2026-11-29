@@ -200,6 +200,8 @@
 		C1EA09B7D1F54F9561D43D73 /* MobileEditorLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA6E019BA1B55AC2984D8A6B /* MobileEditorLayoutTests.swift */; };
 		361A0294A48E0EECCEE6AFDC /* MobileEditorFontTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C36177340A363A92B984B97 /* MobileEditorFontTests.swift */; };
 		EE8D20AA6654ED2A9EBE4A4B /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000B0 /* AppIcon.icon */; };
+		F80000000000000000000001 /* mktown-open.swift in Sources */ = {isa = PBXBuildFile; fileRef = F80000000000000000000003 /* mktown-open.swift */; };
+		F80000000000000000000002 /* mktown-open in Embed Executables */ = {isa = PBXBuildFile; fileRef = F80000000000000000000004 /* mktown-open */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -217,7 +219,28 @@
 			remoteGlobalIDString = F75109BEB4DD8800DA6B45F8;
 			remoteInfo = MKTownEditorMobile;
 		};
+		F80000000000000000000005 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A80000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F80000000000000000000009;
+			remoteInfo = "mktown-open";
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F80000000000000000000006 /* Embed Executables */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				F80000000000000000000002 /* mktown-open in Embed Executables */,
+			);
+			name = "Embed Executables";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		372FFC03E7DB44BBA6496D96 /* MarkdownFrontMatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownFrontMatter.swift; sourceTree = "<group>"; };
@@ -411,6 +434,8 @@
 		DDD994705C7ACFB84DB3006F /* MobileEditorWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileEditorWorkspace.swift; sourceTree = "<group>"; };
 		EA6E019BA1B55AC2984D8A6B /* MobileEditorLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileEditorLayoutTests.swift; sourceTree = "<group>"; };
 		1C36177340A363A92B984B97 /* MobileEditorFontTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileEditorFontTests.swift; sourceTree = "<group>"; };
+		F80000000000000000000003 /* mktown-open.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "mktown-open.swift"; sourceTree = "<group>"; };
+		F80000000000000000000004 /* mktown-open */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "mktown-open"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -473,6 +498,7 @@
 				E44C7CB65334492CB09CAAC3 /* Sources/MKTownMarkdownCore */,
 				E80000000000000000000003 /* Tests/MKTownMobileTests */,
 				E80000000000000000000004 /* Tests/MKTownMobileCoreTests */,
+				F80000000000000000000007 /* Tools */,
 				A40000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -670,6 +696,7 @@
 				D10000000000000000000001 /* MKTownEditorTests.xctest */,
 				4E783A9E10D2A8ABA38CD11C /* MKTownEditorMobile.app */,
 				6C7CCDEB3609F1FAA874E941 /* MKTownEditorMobileTests.xctest */,
+				F80000000000000000000004 /* mktown-open */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -716,6 +743,14 @@
 			path = Tests/MKTownMobileCoreTests;
 			sourceTree = "<group>";
 		};
+		F80000000000000000000007 /* Tools */ = {
+			isa = PBXGroup;
+			children = (
+				F80000000000000000000003 /* mktown-open.swift */,
+			);
+			path = Tools;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -726,10 +761,12 @@
 				A70000000000000000000001 /* Sources */,
 				A30000000000000000000001 /* Frameworks */,
 				A60000000000000000000001 /* Resources */,
+				F80000000000000000000006 /* Embed Executables */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				F80000000000000000000008 /* PBXTargetDependency */,
 			);
 			name = MKTownEditor;
 			packageProductDependencies = (
@@ -801,6 +838,21 @@
 			productReference = 4E783A9E10D2A8ABA38CD11C /* MKTownEditorMobile.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F80000000000000000000009 /* mktown-open */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F8000000000000000000000A /* Build configuration list for PBXNativeTarget "mktown-open" */;
+			buildPhases = (
+				F8000000000000000000000B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "mktown-open";
+			productName = "mktown-open";
+			productReference = F80000000000000000000004 /* mktown-open */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -824,6 +876,9 @@
 					};
 					F75109BEB4DD8800DA6B45F8 = {
 						CreatedOnToolsVersion = 27.1;
+					};
+					F80000000000000000000009 = {
+						CreatedOnToolsVersion = 27.0;
 					};
 				};
 			};
@@ -852,6 +907,7 @@
 				D40000000000000000000001 /* MKTownEditorTests */,
 				F75109BEB4DD8800DA6B45F8 /* MKTownEditorMobile */,
 				C062A5A4A7F4F37DD90F54CB /* MKTownEditorMobileTests */,
+				F80000000000000000000009 /* mktown-open */,
 			);
 		};
 /* End PBXProject section */
@@ -1104,6 +1160,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F8000000000000000000000B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F80000000000000000000001 /* mktown-open.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1116,6 +1180,11 @@
 			isa = PBXTargetDependency;
 			target = F75109BEB4DD8800DA6B45F8 /* MKTownEditorMobile */;
 			targetProxy = D799BAE6088A90139B415FCC /* PBXContainerItemProxy */;
+		};
+		F80000000000000000000008 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F80000000000000000000009 /* mktown-open */;
+			targetProxy = F80000000000000000000005 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1347,6 +1416,32 @@
 			};
 			name = Debug;
 		};
+		F8000000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MKTOWN_OPEN_XCODE";
+			};
+			name = Debug;
+		};
+		F8000000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MKTOWN_OPEN_XCODE";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1391,6 +1486,15 @@
 			buildConfigurations = (
 				E9B2E96ABC5F6856F2BE79CF /* Debug */,
 				5A8C91857F674E16E2724F47 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F8000000000000000000000A /* Build configuration list for PBXNativeTarget "mktown-open" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F8000000000000000000000C /* Debug */,
+				F8000000000000000000000D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -119,16 +119,35 @@ macOS版の「設定」→「一般」から、配色、用語辞書、ショー
 
 ### ターミナルから書類・行を開く
 
-インストール済みのアプリ、または`./start.sh`かXcodeで一度起動してURLスキームを登録したアプリへ、書類と行番号を渡せます。
+macOS版の「設定」→「一般」→「コマンドライン」で「インストールコマンドをコピー」を選び、ターミナルで実行します。アプリに同梱した`mktown-open`へのシンボリックリンクを`~/.local/bin`に作成します。新しく開くターミナルでも使うには、コピーしたコマンドの末尾にある`export`行を`~/.zshrc`などのシェル設定に追加します。
+
+複数の書類と1つのフォルダを同時に指定できます。フォルダはワークスペースとして開きます。書類にはファイルURLも指定でき、既に開いている書類はそのウインドウを使います。
 
 ```sh
-swift Tools/mktown-open.swift --line 42 ~/notes/example.md
-swift Tools/mktown-open.swift --readonly --line 42 ~/notes/example.md
+mktown-open ~/notes/overview.md ~/notes/todo.md ~/project
+mktown-open --line 42 --column 5 ~/notes/overview.md
+mktown-open --background --readonly ~/notes/overview.md
 ```
 
-ファイルURLも指定できます。`--line`を付けると、編集表示でその行へ移動します。行番号を省略すると書類だけを開き、ほかの開き方と同じく「書類を開いたときの表示」の設定に従います。既に開いている書類は、そのウインドウを使います。URLスキームは`mktowneditor://open?url=<パーセントエンコードしたfile URL>&line=42`です。
+行と列は1から数えます。`--column`だけを指定した場合は1行目です。位置を指定すると編集表示で移動します。`--background`を付けると、アプリを前面に出さずに開きます。`--readonly`は読み取り専用で開く指定です。
 
-`--readonly`を付けると、開いたウインドウが読み取り専用になります。URLスキームでは`&readonly=1`を付けます。
+パイプから渡したUTF-8のテキストは未保存の書類として開きます。ファイルと一緒に開くときは、標準入力の位置を`-`で指定します。空の未保存書類を開くには`--new`を、存在しないパスにファイルを作るには`--create`を指定します。
+
+```sh
+git log -5 --oneline | mktown-open
+mktown-open --new
+mktown-open --create ~/notes/draft.md
+```
+
+`--wait`を付けると、開いたウインドウがすべて閉じるまでコマンドが終了しません。編集可能な書類は編集表示で開きます。Gitのエディタに設定すると、コミットメッセージを保存してウインドウを閉じたあとに`git commit`が続行します。
+
+```sh
+git config --global core.editor 'mktown-open --wait'
+```
+
+開発時は`swift Tools/mktown-open.swift --line 42 ~/notes/overview.md`でも起動できます。既存のURLスキーム`mktowneditor://open?url=<パーセントエンコードしたfile URL>&line=42`も使えます。列には`&column=5`、読み取り専用には`&readonly=1`を付けます。
+
+アプリとの通信と待機処理は[ターミナルから書類を開く処理](docs/terminal-document-open.md)を参照してください。
 
 ## 追加設定が必要な機能
 
