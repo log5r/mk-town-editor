@@ -6,6 +6,8 @@ struct MarkdownTextEditor: NSViewRepresentable {
     @Binding var text: String
     let model: MarkdownEditorModel
     var document: Binding<MarkdownDocument>?
+    var pane: EditorSourcePane = .primary
+    var session: MarkdownEditorSession?
     var textStyle: EditorTextStyle = EditorTextStyle()
     var layoutOptions: EditorLayoutOptions = EditorLayoutOptions()
     var sharedSnapshot: DocumentSnapshot?
@@ -32,7 +34,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
     var theme: PreviewTheme = .navy
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, model: model, document: document)
+        Coordinator(text: $text, model: model, document: document, pane: pane, session: session)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -57,7 +59,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
         textView.isRichText = false
         textView.updateEditorEditability(isEditable)
         textView.isSelectable = true
-        textView.allowsUndo = true
+        textView.allowsUndo = session == nil
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
         textStyle.apply(to: textView)
@@ -93,6 +95,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
         scrollView.rulersVisible = layoutOptions.showsLineNumbers
         context.coordinator.textView = textView
         context.coordinator.scrollView = scrollView
+        context.coordinator.documentUndoManager = context.environment.undoManager
         context.coordinator.lineNumberRuler = lineNumberRuler
         let palette = EditorThemePalette(theme: theme)
         palette.apply(to: textView, in: scrollView)
@@ -113,9 +116,15 @@ struct MarkdownTextEditor: NSViewRepresentable {
         NotificationCenter.default.addObserver(context.coordinator,
             selector: #selector(Coordinator.liveScrollDidEnd(_:)),
             name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        if session != nil {
+            NotificationCenter.default.addObserver(context.coordinator,
+                selector: #selector(Coordinator.findBarDidBeginEditing(_:)),
+                name: NSControl.textDidBeginEditingNotification, object: nil)
+        }
         context.coordinator.isRestoringSession = true
-        model.connect(textView, scrollView: scrollView)
+        model.connect(textView, scrollView: scrollView, pane: pane)
         textView.commandModel = model
+        session?.attach(context.coordinator)
         textView.imageImportMode = imageImportMode
         textView.onImageDrop = onImageDrop
         textView.onImagePaste = onImagePaste
@@ -137,18 +146,14 @@ struct MarkdownTextEditor: NSViewRepresentable {
         layoutOptions.synchronizeWidth(of: textView, in: scrollView)
         context.coordinator.isRestoringSession = false
         textView.applyHighlights(highlights, palette: palette)
-        textView.onFocused = { [weak textView, weak model, weak coordinator = context.coordinator] in
-            guard let textView, let model else { return }
-            model.editorDidGainFocus(textView)
-            coordinator?.applyProofingLanguage()
-            coordinator?.refreshSyntax()
+        textView.onFocused = { [weak coordinator = context.coordinator] in
+            coordinator?.editorDidGainFocus()
         }
         textView.onBlurred = { [weak coordinator = context.coordinator] in
             Task { @MainActor [weak coordinator] in coordinator?.refreshSyntax() }
         }
         scrollView.onWindowAttached = { [weak textView, weak model, weak coordinator = context.coordinator, weak scrollView] in
             guard let textView, let model, let coordinator, let scrollView else { return }
-            guard model.textView === textView else { return }
             model.beginViewUpdate()
             defer { model.endViewUpdate() }
             coordinator.isRestoringSession = true
@@ -166,12 +171,14 @@ struct MarkdownTextEditor: NSViewRepresentable {
         NotificationCenter.default.removeObserver(coordinator, name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         NotificationCenter.default.removeObserver(coordinator, name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
         NotificationCenter.default.removeObserver(coordinator, name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        NotificationCenter.default.removeObserver(coordinator, name: NSControl.textDidBeginEditingNotification, object: nil)
         coordinator.cancelTypewriterFollow()
         coordinator.cancelVisibleSourceChange()
+        coordinator.session?.detach(coordinator)
         if let textView = scrollView.documentView as? NSTextView {
             (textView as? EditorTextView)?.cancelLinkHover()
             (textView as? EditorTextView)?.cancelTransientHighlights()
-            coordinator.model.disconnect(textView, scrollView: scrollView)
+            coordinator.model.disconnect(textView, scrollView: scrollView, pane: coordinator.pane)
         }
     }
 
@@ -180,6 +187,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
         defer { model.endViewUpdate() }
         guard let textView = scrollView.documentView as? EditorTextView else { return }
         context.coordinator.document = document
+        context.coordinator.documentUndoManager = context.environment.undoManager
         let format = document?.wrappedValue.format ?? MarkdownTextFormat()
         let sourceChanged = !MarkdownTextFormat.identicalText(textView.editorSource, text)
         if textView.documentFormat != format || textView.hoverDocumentContext.fileURL != documentContext.fileURL ||
@@ -280,7 +288,13 @@ struct MarkdownTextEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         @Binding private var text: String
         let model: MarkdownEditorModel
+        let pane: EditorSourcePane
+        weak var session: MarkdownEditorSession?
+        weak var documentUndoManager: UndoManager?
         var document: Binding<MarkdownDocument>?
+        private var characterEdit: (range: NSRange, delta: Int)?
+        private var characterEditCount = 0
+        private var isApplyingSessionSource = false
         private weak var newlineUndoManager: UndoManager?
         private var restoredFormat: MarkdownTextFormat?
         weak var textView: NSTextView? {
@@ -330,15 +344,19 @@ struct MarkdownTextEditor: NSViewRepresentable {
         private var inlineLiveDisplay: MarkdownInlineLiveDisplay?
         var isRestoringSession = false
 
-        init(text: Binding<String>, model: MarkdownEditorModel, document: Binding<MarkdownDocument>? = nil) {
+        init(text: Binding<String>, model: MarkdownEditorModel, document: Binding<MarkdownDocument>? = nil,
+             pane: EditorSourcePane = .primary, session: MarkdownEditorSession? = nil) {
             _text = text
             self.model = model
             self.document = document
+            self.pane = pane
+            self.session = session
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let textView, textView.isEditable else { return }
-            if let editor = textView as? EditorTextView, editor.isChangingEditability { return }
+            guard !isApplyingSessionSource, let textView, textView.isEditable else { return }
+            if let editor = textView as? EditorTextView,
+               editor.isChangingEditability || (session != nil && editor.isUpdatingMarkedText) { return }
             (textView as? EditorTextView)?.clearFolds()
             var source = textView.editorSource
             source.makeContiguousUTF8()
@@ -359,12 +377,18 @@ struct MarkdownTextEditor: NSViewRepresentable {
 
         private func publish(_ source: String, from textView: NSTextView) {
             guard let document, let editor = textView as? EditorTextView else {
+                let previous = text
                 text = source
+                session?.didEdit(from: self, manager: (textView as? EditorTextView)?.sourceUndoManager,
+                    binding: _text, document: nil, previous: previous, updated: source,
+                    previousFormat: nil, updatedFormat: nil, editedRange: takeCharacterEdit(),
+                    disjointEdits: (textView as? EditorTextView)?.pendingDisjointEdits,
+                    typedText: (textView as? EditorTextView)?.coalescibleInsertion)
                 return
             }
             var updated = document.wrappedValue
             let previousFormat = updated.format
-            let undoManager = editor.undoManager
+            let undoManager = editor.sourceUndoManager
             let undoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
             let paste = editor.pendingPaste
             if !undoing, let edit = editor.pendingMultipleEdit,
@@ -389,11 +413,92 @@ struct MarkdownTextEditor: NSViewRepresentable {
                 updated.text = source
             }
             editor.approvedEdit = nil
-            if let undoManager, !undoing, previousFormat != updated.format {
+            if session == nil, let undoManager, !undoing, previousFormat != updated.format {
                 registerFormatUndo(from: updated.format, to: previousFormat, in: undoManager)
             }
-            document.wrappedValue = updated
-            editor.documentFormat = updated.format
+            guard let session else {
+                document.wrappedValue = updated
+                editor.documentFormat = updated.format
+                return
+            }
+            let previous = document.wrappedValue.text
+            session.write(updated, to: document, using: undoManager)
+            let current = document.wrappedValue
+            editor.documentFormat = current.format
+            session.didEdit(from: self, manager: undoManager,
+                binding: _text, document: document, previous: previous, updated: current.text,
+                previousFormat: previousFormat, updatedFormat: current.format, editedRange: takeCharacterEdit(),
+                disjointEdits: editor.pendingDisjointEdits, typedText: editor.coalescibleInsertion)
+        }
+
+        private func takeCharacterEdit() -> (range: NSRange, delta: Int)? {
+            defer {
+                characterEdit = nil
+                characterEditCount = 0
+            }
+            return characterEditCount == 1 ? characterEdit : nil
+        }
+
+        /// Put a committed document edit into this pane without another round of binding
+        /// writes or undo registration. The text storage and selection belong to this view.
+        fileprivate func synchronizeSource(previous: String, updated: String, format: MarkdownTextFormat?,
+                                            changes: [CollaborativeTextReplacement]) {
+            guard let editor = textView as? EditorTextView, !editor.hasMarkedText() else { return }
+            let source = editor.editorSource
+            let sourceChanged = !MarkdownTextFormat.identicalText(source, updated)
+            if let format { editor.documentFormat = format }
+            if sourceChanged {
+                isApplyingSessionSource = true
+                defer { isApplyingSessionSource = false }
+                let edits = MarkdownTextFormat.identicalText(source, previous)
+                    ? changes : CollaborativeTextReplacement.between(source, updated).map { [$0] } ?? []
+                editor.clearFolds()
+                editor.approvedEdit = nil
+                if let storage = editor.textStorage, let first = edits.first {
+                    func mapped(_ selection: NSRange) -> NSRange {
+                        edits.reversed().reduce(selection) { $1.mapped($0) }
+                    }
+                    let selections = editor.editorSelectedRanges.map(mapped)
+                    let anchor = editor.scrollAnchor()
+                    storage.beginEditing()
+                    for edit in edits.reversed() {
+                        editor.replaceEditorCharacters(in: edit.range, with: edit.replacement)
+                    }
+                    storage.endEditing()
+                    editor.setEditorSelectedRanges(selections, affinity: .upstream)
+                    if let anchor, first.range.location <= anchor.location {
+                        let position = mapped(NSRange(location: anchor.location, length: 0))
+                        editor.restoreScrollAnchor(at: position.location, offset: anchor.offset)
+                    }
+                }
+            }
+            characterEdit = nil
+            characterEditCount = 0
+            editor.refreshInvisibles()
+            editor.refreshHighlights()
+            applyProofing()
+            refreshSyntax()
+            if let scrollView, let options = appliedLayoutOptions {
+                options.synchronizeWidth(of: editor, in: scrollView)
+            }
+            lineNumberRuler?.refresh()
+            scheduleVisibleSourceChange()
+        }
+
+        fileprivate func compositionDidEnd() {
+            guard session != nil, !isApplyingSessionSource, let editor = textView as? EditorTextView,
+                  editor.isEditable, !editor.isChangingEditability, !editor.hasMarkedText(),
+                  !MarkdownTextFormat.identicalText(document?.wrappedValue.text ?? text, editor.editorSource)
+            else { return }
+            editor.didChangeText()
+        }
+
+        fileprivate func discardCompositionForUndo() {
+            guard let editor = textView as? EditorTextView, editor.hasMarkedText() else { return }
+            isApplyingSessionSource = true
+            defer { isApplyingSessionSource = false }
+            editor.inputContext?.discardMarkedText()
+            if editor.hasMarkedText() { editor.unmarkText() }
         }
 
         // NSTextView's undo actions contain the normalized editor text. Restore its saved
@@ -437,6 +542,20 @@ struct MarkdownTextEditor: NSViewRepresentable {
         @MainActor func manualScrollDidStart() {
             lastManualScroll = Date()
             cancelTypewriterFollow()
+        }
+
+        func editorDidGainFocus() {
+            guard let textView else { return }
+            model.editorDidGainFocus(textView)
+            applyProofingLanguage()
+            refreshSyntax()
+            scheduleVisibleSourceChange(notifiesPreview: session != nil)
+        }
+
+        @objc func findBarDidBeginEditing(_ notification: Notification) {
+            guard let control = notification.object as? NSControl,
+                  let bar = scrollView?.findBarView, control.isDescendant(of: bar) else { return }
+            editorDidGainFocus()
         }
 
         @MainActor @objc func liveScrollDidStart(_ notification: Notification) {
@@ -505,13 +624,22 @@ struct MarkdownTextEditor: NSViewRepresentable {
                 let analysis = snapshot?.analysis ?? MarkdownAnalysis(source, dialect: dialect)
                 let displaySpans = usesSharedAnalysis ? snapshot?.syntaxSpans
                     : MarkdownSyntaxHighlighter.spans(in: source, analysis: analysis)
-                MarkdownSyntaxHighlighter.apply(to: textView, spans: displaySpans ?? [], palette: palette)
+                if let session, let snapshot, usesSharedAnalysis {
+                    MarkdownSyntaxHighlighter.apply(to: textView, runs: session.syntaxRuns(in: snapshot),
+                                                    palette: palette)
+                } else {
+                    MarkdownSyntaxHighlighter.apply(to: textView, spans: displaySpans ?? [], palette: palette)
+                }
                 if usesInlineLivePresentation,
                    let displaySpans {
+                    let ranges = if let session, let snapshot, usesSharedAnalysis {
+                        session.inlineMarkerRanges(in: snapshot)
+                    } else {
+                        MarkdownInlineLivePresentation.markerRanges(in: source, spans: displaySpans,
+                                                                    analysis: analysis)
+                    }
                     inlineLiveDisplay = MarkdownInlineLiveDisplay(textView: textView,
-                        ranges: MarkdownInlineLivePresentation.markerRanges(in: source,
-                            spans: displaySpans,
-                            analysis: analysis))
+                                                                  ranges: ranges)
                 } else {
                     inlineLiveDisplay = nil
                 }
@@ -533,6 +661,8 @@ struct MarkdownTextEditor: NSViewRepresentable {
             model.beginViewUpdate()
             defer { model.endViewUpdate() }
             let selections = textView.editorSelectedRanges
+            if !isApplyingSessionSource, (textView as? EditorTextView)?.isHandlingTypingKey != true,
+               selections != model.selectedRanges { session?.finishTyping() }
             (textView as? EditorTextView)?.unfold(containing: selections)
             model.selectionDidChange(selections)
             (textView as? EditorTextView)?.refreshHighlights(matchesCrossedBracket: !isRestoringSession)
@@ -568,6 +698,10 @@ struct MarkdownTextEditor: NSViewRepresentable {
         @MainActor @objc private func proofingStorageDidProcessEditing(_ notification: Notification) {
             guard let storage = notification.object as? NSTextStorage,
                   storage.editedMask.contains(.editedCharacters) else { return }
+            if session != nil, !isApplyingSessionSource {
+                characterEditCount += 1
+                characterEdit = (storage.editedRange, storage.changeInLength)
+            }
             let previousLength = storage.length - storage.changeInLength
             if previousLength > 0, storage.editedRange.location == 0,
                storage.editedRange.length == storage.length {
@@ -760,6 +894,214 @@ struct MarkdownTextEditor: NSViewRepresentable {
             visibleSourceChangeTask = nil
             shouldNotifyPreviewOfVisibleSource = false
         }
+    }
+}
+
+/// A document window's source panes share committed edits and Undo, while each TextKit
+/// view owns its selection, scroll position and uncommitted input-method text.
+@MainActor
+final class MarkdownEditorSession {
+    let fallbackUndoManager = UndoManager()
+    private let coordinators = NSHashTable<MarkdownTextEditor.Coordinator>.weakObjects()
+    private var syntaxSnapshot: DocumentSnapshot?
+    private var runs: [MarkdownSyntaxHighlighter.ColorRun] = []
+    private var markerRanges: [NSRange]?
+    private var typing: TypingRun?
+
+    private struct UndoEdit {
+        let changes: [CollaborativeTextReplacement]
+        let format: MarkdownTextFormat?
+        let expectedSource: Int
+        let expectedFormat: MarkdownTextFormat?
+    }
+
+    private final class UndoAction {
+        var edit: UndoEdit
+
+        init(_ edit: UndoEdit) { self.edit = edit }
+    }
+
+    private struct TypingRun {
+        weak var coordinator: MarkdownTextEditor.Coordinator?
+        weak var manager: UndoManager?
+        let action: UndoAction
+        let saveRevision: Int?
+        var source: String
+    }
+
+    fileprivate func attach(_ coordinator: MarkdownTextEditor.Coordinator) {
+        coordinators.add(coordinator)
+    }
+
+    fileprivate func detach(_ coordinator: MarkdownTextEditor.Coordinator) {
+        coordinators.remove(coordinator)
+        if typing?.coordinator === coordinator { finishTyping() }
+    }
+
+    fileprivate func finishTyping() { typing = nil }
+
+    fileprivate func canEdit(in editor: EditorTextView) -> Bool {
+        !coordinators.allObjects.contains { $0.textView !== editor && $0.textView?.hasMarkedText() == true }
+    }
+
+    fileprivate func syntaxRuns(in snapshot: DocumentSnapshot) -> [MarkdownSyntaxHighlighter.ColorRun] {
+        if syntaxSnapshot?.matches(source: snapshot.source, dialect: snapshot.dialect) != true {
+            syntaxSnapshot = snapshot
+            runs = MarkdownSyntaxHighlighter.coloredRuns(snapshot.syntaxSpans, length: snapshot.source.utf16.count)
+            markerRanges = nil
+        }
+        return runs
+    }
+
+    fileprivate func inlineMarkerRanges(in snapshot: DocumentSnapshot) -> [NSRange] {
+        _ = syntaxRuns(in: snapshot)
+        if let markerRanges { return markerRanges }
+        let ranges = MarkdownInlineLivePresentation.markerRanges(in: snapshot.source,
+            spans: snapshot.syntaxSpans, analysis: snapshot.analysis)
+        markerRanges = ranges
+        return ranges
+    }
+
+    fileprivate func didEdit(from coordinator: MarkdownTextEditor.Coordinator, manager: UndoManager?,
+                             binding: Binding<String>, document: Binding<MarkdownDocument>?,
+                             previous: String, updated: String,
+                             previousFormat: MarkdownTextFormat?, updatedFormat: MarkdownTextFormat?,
+                             editedRange: (range: NSRange, delta: Int)?,
+                             disjointEdits: [CollaborativeTextReplacement]?, typedText: String?) {
+        let changes: [CollaborativeTextReplacement]
+        if MarkdownTextFormat.identicalText(previous, updated) {
+            changes = []
+        } else {
+            changes = disjointEdits ?? replacement(from: previous, to: updated, editedRange: editedRange)
+                .map { [$0] } ?? []
+        }
+        guard !changes.isEmpty || previousFormat != updatedFormat else { return }
+        if let manager, manager.isUndoRegistrationEnabled {
+            let reverse = UndoEdit(changes: inverse(of: changes, in: previous as NSString),
+                                   format: previousFormat, expectedSource: MarkdownSourceText(updated).hashValue,
+                                   expectedFormat: updatedFormat)
+            let isTyping = manager.groupsByEvent && changes.count == 1 && changes[0].range.length == 0 &&
+                previousFormat == updatedFormat && MarkdownTextFormat.identicalText(typedText, changes[0].replacement)
+            let saveRevision = isTyping ? document?.wrappedValue.saveRevision : nil
+            if isTyping, var typing, typing.coordinator === coordinator, typing.manager === manager,
+               typing.saveRevision == saveRevision,
+               MarkdownTextFormat.identicalText(typing.source, previous),
+               typing.action.edit.expectedFormat == previousFormat,
+               let first = typing.action.edit.changes.first, let last = reverse.changes.first,
+               NSMaxRange(first.range) == last.range.location {
+                let combined = CollaborativeTextReplacement(range: NSUnionRange(first.range, last.range),
+                                                            replacement: first.replacement)
+                typing.action.edit = UndoEdit(changes: [combined], format: previousFormat,
+                    expectedSource: reverse.expectedSource, expectedFormat: updatedFormat)
+                typing.source = updated
+                self.typing = typing
+            } else {
+                let action = UndoAction(reverse)
+                register(action, in: manager, binding: binding, document: document)
+                typing = isTyping
+                    ? TypingRun(coordinator: coordinator, manager: manager, action: action,
+                                saveRevision: saveRevision, source: updated)
+                    : nil
+            }
+        }
+        synchronize(previous: previous, updated: updated, format: updatedFormat,
+                    changes: changes, excluding: coordinator)
+    }
+
+    private func replacement(from previous: String, to updated: String,
+                             editedRange: (range: NSRange, delta: Int)?) -> CollaborativeTextReplacement? {
+        if let (range, delta) = editedRange {
+            let before = previous as NSString
+            let after = updated as NSString
+            let oldRange = NSRange(location: range.location, length: range.length - delta)
+            if oldRange.length >= 0, NSMaxRange(oldRange) <= before.length,
+               NSMaxRange(range) <= after.length, before.length + delta == after.length,
+               [oldRange.location, NSMaxRange(oldRange)].allSatisfy({ isScalarBoundary($0, in: before) }),
+               [range.location, NSMaxRange(range)].allSatisfy({ isScalarBoundary($0, in: after) }) {
+                return CollaborativeTextReplacement(range: oldRange, replacement: after.substring(with: range))
+            }
+        }
+        return CollaborativeTextReplacement.between(previous, updated)
+    }
+
+    private func inverse(of changes: [CollaborativeTextReplacement],
+                         in source: NSString) -> [CollaborativeTextReplacement] {
+        var shift = 0
+        return changes.map { change in
+            let length = change.replacement.utf16.count
+            let range = NSRange(location: change.range.location + shift, length: length)
+            shift += length - change.range.length
+            return CollaborativeTextReplacement(range: range, replacement: source.substring(with: change.range))
+        }
+    }
+
+    private func isScalarBoundary(_ offset: Int, in source: NSString) -> Bool {
+        offset == source.length || !(0xDC00...0xDFFF).contains(source.character(at: offset))
+    }
+
+    private func synchronize(previous: String, updated: String, format: MarkdownTextFormat?,
+                             changes: [CollaborativeTextReplacement],
+                             excluding origin: MarkdownTextEditor.Coordinator? = nil) {
+        for coordinator in coordinators.allObjects where coordinator !== origin {
+            coordinator.synchronizeSource(previous: previous, updated: updated, format: format, changes: changes)
+        }
+    }
+
+    fileprivate func write(_ value: MarkdownDocument, to document: Binding<MarkdownDocument>,
+                           using manager: UndoManager?) {
+        // FileDocumentConfiguration also registers an undo operation when its
+        // binding changes. Register the pane-independent range edit below instead.
+        manager?.disableUndoRegistration()
+        defer { manager?.enableUndoRegistration() }
+        document.wrappedValue = value
+    }
+
+    private func register(_ action: UndoAction, in manager: UndoManager, binding: Binding<String>,
+                          document: Binding<MarkdownDocument>?) {
+        manager.registerUndo(withTarget: self) { [weak manager] session in
+            guard let manager else { return }
+            session.replay(action.edit, in: manager, binding: binding, document: document)
+        }
+    }
+
+    private func replay(_ edit: UndoEdit, in manager: UndoManager, binding: Binding<String>,
+                        document: Binding<MarkdownDocument>?) {
+        finishTyping()
+        var contents = document?.wrappedValue
+        let previous = contents?.text ?? binding.wrappedValue
+        let source = previous as NSString
+        // An external reload may replace the source outside the document's undo history.
+        guard MarkdownSourceText(previous).hashValue == edit.expectedSource else { return }
+        let edited = NSMutableString(string: previous)
+        for change in edit.changes.reversed() {
+            edited.replaceCharacters(in: change.range, with: change.replacement)
+        }
+        let updated = edited as String
+        let previousFormat = contents?.format
+        if let document, var value = contents {
+            var expectedFormat = edit.expectedFormat
+            expectedFormat?.hasUTF8BOM = value.format.hasUTF8BOM
+            value.text = updated
+            if previousFormat == expectedFormat, var format = edit.format,
+               format.matchesNewlineCount(in: updated) {
+                format.hasUTF8BOM = value.format.hasUTF8BOM
+                value.format = format
+            }
+            write(value, to: document, using: manager)
+            contents = document.wrappedValue
+            guard MarkdownTextFormat.identicalText(contents?.text, updated), contents?.format == value.format
+            else { return }
+        } else {
+            binding.wrappedValue = updated
+            guard MarkdownTextFormat.identicalText(binding.wrappedValue, updated) else { return }
+        }
+        let inverse = UndoEdit(changes: inverse(of: edit.changes, in: source), format: previousFormat,
+                               expectedSource: MarkdownSourceText(updated).hashValue,
+                               expectedFormat: contents?.format)
+        register(UndoAction(inverse), in: manager, binding: binding, document: document)
+        for coordinator in coordinators.allObjects { coordinator.discardCompositionForUndo() }
+        synchronize(previous: previous, updated: updated, format: contents?.format,
+                    changes: edit.changes)
     }
 }
 
@@ -1122,12 +1464,40 @@ private final class EditorTextContainer: NSTextContainer {
 
 final class EditorTextView: NSTextView {
     private(set) var isChangingEditability = false
+    fileprivate private(set) var isUpdatingMarkedText = false
+    private var isInsertingEditorText = false
+    private var nativeTextEditDepth = 0
+    fileprivate private(set) var isHandlingTypingKey = false
+    fileprivate private(set) var coalescibleInsertion: String?
+    private var editorCoordinator: MarkdownTextEditor.Coordinator? {
+        delegate as? MarkdownTextEditor.Coordinator
+    }
+    private var editorSession: MarkdownEditorSession? { editorCoordinator?.session }
+
+    fileprivate var sourceUndoManager: UndoManager? {
+        if let editorSession {
+            return editorCoordinator?.documentUndoManager ?? window?.undoManager ?? editorSession.fallbackUndoManager
+        }
+        return super.undoManager
+    }
+
+    override var undoManager: UndoManager? {
+        nativeTextEditDepth == 0 ? sourceUndoManager : nil
+    }
+
+    private func withoutNativeUndo<Result>(_ action: () -> Result) -> Result {
+        guard editorSession != nil else { return action() }
+        nativeTextEditDepth += 1
+        defer { nativeTextEditDepth -= 1 }
+        return action()
+    }
     private var cachedSource: String?
     private var observesSourceEdits = false
     private var pendingCharacterEdit: (range: NSRange, delta: Int)?
     fileprivate var approvedEdit: (range: NSRange, replacement: String)?
     fileprivate var pendingPaste: (raw: String, preserve: Bool)?
     fileprivate var pendingMultipleEdit: MultipleSelectionNewlineEdit?
+    var pendingDisjointEdits: [CollaborativeTextReplacement]?
     private(set) var sourceRevision = 0
     private(set) var sourceReadCount = 0
     private let highlightPresentation = EditorHighlightPresentation()
@@ -1287,13 +1657,22 @@ final class EditorTextView: NSTextView {
     }
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        guard isEditable else { return false }
-        let allowed = super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+        guard isEditable, editorSession?.canEdit(in: self) != false else { return false }
+        let allowed = withoutNativeUndo {
+            super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+        }
         if allowed, let replacementString {
             pendingCharacterEdit = (affectedCharRange, replacementString.utf16.count - affectedCharRange.length)
             approvedEdit = (affectedCharRange, replacementString)
         }
         return allowed
+    }
+
+    override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        guard isEditable, editorSession?.canEdit(in: self) != false else { return false }
+        return withoutNativeUndo {
+            super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+        }
     }
 
     @objc private func sourceStorageDidChange(_ notification: Notification) {
@@ -1305,8 +1684,11 @@ final class EditorTextView: NSTextView {
         (textContainer as? EditorTextContainer)?.invalidateLineIndentation()
         let expected = pendingCharacterEdit
         pendingCharacterEdit = nil
-        commandModel?.sourceStorageDidChange(range: expected?.range ?? NSRange(location: 0, length: 0), delta: expected?.delta ?? 0,
-            undoing: expected == nil || undoManager?.isUndoing == true || undoManager?.isRedoing == true)
+        if editorSession == nil || commandModel?.textView === self {
+            commandModel?.sourceStorageDidChange(range: expected?.range ?? NSRange(location: 0, length: 0),
+                delta: expected?.delta ?? 0,
+                undoing: expected == nil || undoManager?.isUndoing == true || undoManager?.isRedoing == true)
+        }
         cachedSource = nil
         sourceRevision += 1
         highlightPresentation.clearSelection(in: self)
@@ -1335,9 +1717,14 @@ final class EditorTextView: NSTextView {
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        guard isEditable else { return }
+        guard isEditable, editorSession?.canEdit(in: self) != false else { return }
+        editorSession?.finishTyping()
         collapseMultipleSelections()
-        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        isUpdatingMarkedText = true
+        defer { isUpdatingMarkedText = false }
+        withoutNativeUndo {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        }
         refreshHighlights()
         refreshPlaceholderVisibility()
     }
@@ -1431,6 +1818,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        editorSession?.finishTyping()
         linkHover.cancel()
         let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
         if isSelectable, !hasMarkedText(), modifiers == .command || modifiers == .option {
@@ -1508,6 +1896,12 @@ final class EditorTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        let characters = event.characters ?? ""
+        isHandlingTypingKey = editorSession != nil && modifiers.subtracting(.shift).isEmpty &&
+            event.specialKey == nil && !characters.isEmpty &&
+            characters.rangeOfCharacter(from: .controlCharacters) == nil
+        if !isHandlingTypingKey { editorSession?.finishTyping() }
+        defer { isHandlingTypingKey = false }
         if isSelectable, !hasMarkedText(), modifiers == [.control, .shift] {
             switch event.specialKey {
             case .upArrow: addVerticalCursor(direction: -1); return
@@ -1555,7 +1949,11 @@ final class EditorTextView: NSTextView {
     }
 
     override func unmarkText() {
-        super.unmarkText()
+        let wasMarked = hasMarkedText()
+        withoutNativeUndo { super.unmarkText() }
+        if wasMarked, !isUpdatingMarkedText, !isInsertingEditorText {
+            editorCoordinator?.compositionDidEnd()
+        }
         refreshPlaceholderVisibility()
         notifyCollaborativeReadiness()
     }
@@ -1638,6 +2036,23 @@ final class EditorTextView: NSTextView {
         return sourceLocation(atY: visible.minY)
     }
 
+    fileprivate func scrollAnchor() -> (location: Int, offset: CGFloat)? {
+        guard let scrollView = enclosingScrollView, scrollView.contentView.bounds.minY > 0,
+              let location = firstVisibleSourceLocation(in: scrollView),
+              let row = caretRect(at: location, affinity: .downstream) else { return nil }
+        let top = convert(scrollView.contentView.bounds, from: scrollView.contentView).minY
+        return (location, top - row.minY)
+    }
+
+    fileprivate func restoreScrollAnchor(at location: Int, offset: CGFloat) {
+        guard let scrollView = enclosingScrollView,
+              let row = caretRect(at: location, affinity: .downstream) else { return }
+        let clip = scrollView.contentView
+        let y = convert(NSPoint(x: 0, y: row.minY + offset), to: clip).y
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
     func visibleSourceLocations(in scrollView: NSScrollView) -> ClosedRange<Int>? {
         let visible = convert(scrollView.contentView.bounds, from: scrollView.contentView)
         guard let first = sourceLocation(atY: visible.minY),
@@ -1673,6 +2088,8 @@ final class EditorTextView: NSTextView {
     override func resignFirstResponder() -> Bool {
         let didResign = super.resignFirstResponder()
         if didResign {
+            editorSession?.finishTyping()
+            if editorSession != nil, hasMarkedText() { unmarkText() }
             cancelTransientHighlights()
             onBlurred?()
         }
@@ -1900,7 +2317,19 @@ final class EditorTextView: NSTextView {
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
         let firstSpace = firstPeriodSpace
         firstPeriodSpace = nil
-        guard isEditable else { return }
+        guard isEditable, editorSession?.canEdit(in: self) != false else { return }
+        let wasMarked = hasMarkedText()
+        let selection = selectedRange()
+        if isHandlingTypingKey, !wasMarked, editorSelectedRanges.count == 1, selection.length == 0,
+           replacementRange.location == NSNotFound || replacementRange == selection {
+            coalescibleInsertion = (insertString as? String) ?? (insertString as? NSAttributedString)?.string
+        }
+        isInsertingEditorText = true
+        defer {
+            coalescibleInsertion = nil
+            isInsertingEditorText = false
+            if wasMarked { editorCoordinator?.compositionDidEnd() }
+        }
         if replacementRange.location == NSNotFound,
            let value = (insertString as? String) ?? (insertString as? NSAttributedString)?.string,
            insertAtMultipleSelections(value) { return }
@@ -1914,7 +2343,7 @@ final class EditorTextView: NSTextView {
                firstSpace.revision == sourceRevision, time - firstSpace.time <= 0.5 {
                 let space = NSRange(location: selection.location - 1, length: 1)
                 if coordinator.allowsProofingEdit(space, in: self) {
-                    super.insertText(". ", replacementRange: space)
+                    withoutNativeUndo { super.insertText(". ", replacementRange: space) }
                     return
                 }
             }
@@ -1927,7 +2356,7 @@ final class EditorTextView: NSTextView {
             let beforeDollar = selection.location < source.length && source.character(at: selection.location) == 36
             let mayStart = followsWord && (!beforeDollar || coordinator.allowsProofingEdit(selection, in: self))
             let revision = sourceRevision
-            super.insertText(insertString, replacementRange: replacementRange)
+            withoutNativeUndo { super.insertText(insertString, replacementRange: replacementRange) }
             if mayStart, sourceRevision == revision + 1, selectedRange().location == selection.location + 1 {
                 firstPeriodSpace = (selection.location + 1, sourceRevision, time)
             }
@@ -1935,7 +2364,7 @@ final class EditorTextView: NSTextView {
         }
         if let typed = insertString as? String,
            commandModel?.completeSymbol(typed, replacementRange: replacementRange) == true { return }
-        super.insertText(insertString, replacementRange: replacementRange)
+        withoutNativeUndo { super.insertText(insertString, replacementRange: replacementRange) }
     }
 
     private var rangesForMultipleEdit: [NSRange]? {
@@ -1994,7 +2423,13 @@ final class EditorTextView: NSTextView {
         approvedEdit = nil
         pendingCharacterEdit = nil
         pendingMultipleEdit = newlineEdit
-        defer { pendingMultipleEdit = nil }
+        pendingDisjointEdits = replaced.map {
+            CollaborativeTextReplacement(range: $0.range, replacement: $0.value)
+        }
+        defer {
+            pendingMultipleEdit = nil
+            pendingDisjointEdits = nil
+        }
         storage.beginEditing()
         for edit in replaced.reversed() { replaceEditorCharacters(in: edit.range, with: edit.value) }
         storage.endEditing()
@@ -2797,6 +3232,7 @@ final class EditorTextView: NSTextView {
         guard let url = Self.imageURL(in: sender.draggingPasteboard), let onImageDrop,
               !hasMarkedText() else { return super.performDragOperation(sender) }
         let location = dropInsertionLocation(for: sender.draggingLocation)
+        if editorSession != nil { window?.makeFirstResponder(self) }
         setSelectedRange(NSRange(location: location, length: 0))
         selectionBeforeImageDrag = nil
         imageDropLocation = nil

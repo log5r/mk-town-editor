@@ -2,6 +2,10 @@ import AppKit
 import Combine
 import SwiftUI
 
+enum EditorSourcePane: Hashable {
+    case primary, secondary
+}
+
 struct UnicodeInsertionDraft: Identifiable {
     let id = UUID()
     let editor: ObjectIdentifier
@@ -149,6 +153,16 @@ final class MarkdownEditorModel: ObservableObject {
     /// A recoverable problem shown briefly in the window instead of an alert (#29).
     @Published var notice: EditorNotice?
     weak var textView: NSTextView?
+    private final class SourcePaneState {
+        weak var view: NSTextView?
+        var selections: [NSRange]?
+        var scrollOrigin: NSPoint?
+        var revealsSelectionOnAttach = false
+    }
+    private let sourcePanes: [EditorSourcePane: SourcePaneState] = [
+        .primary: SourcePaneState(), .secondary: SourcePaneState()
+    ]
+    private var preferredSourcePane: EditorSourcePane = .primary
     private var unicodeInspector: NSPopover?
     var sharedSnapshot: DocumentSnapshot? {
         didSet {
@@ -234,7 +248,7 @@ final class MarkdownEditorModel: ObservableObject {
     private var transitionSelections: [NSRange]?
     private(set) var scrollOrigin = NSPoint.zero
     private(set) var shouldRestoreFocus = false
-    private var pendingNavigationLocation: Int?
+    private var pendingNavigationRange: NSRange?
     private var selectionHistory: [NSRange] = []
     private var selectionHistoryText: String?
     private var expectedSelection: NSRange?
@@ -281,42 +295,103 @@ final class MarkdownEditorModel: ObservableObject {
         else { automaticClosers.edited(range: range, delta: delta) }
     }
 
-    func connect(_ textView: NSTextView, scrollView: NSScrollView? = nil) {
-        self.textView = textView
-        invalidateDocumentSearchHighlights(for: textView.editorSource)
-        automaticClosers.clear()
-        transitionSelections = nil
-        hasActiveEditor = true
+    func connect(_ textView: NSTextView, scrollView: NSScrollView? = nil, pane: EditorSourcePane = .primary) {
+        guard let state = sourcePanes[pane] else { return }
+        let replacesActiveView = state.view != nil && state.view === self.textView
+        if let previous = state.view, previous !== textView {
+            rememberPosition(of: previous, in: state, scrollView: previous.enclosingScrollView)
+        }
+        state.view = textView
+        state.revealsSelectionOnAttach = false
+        let becomesActive = self.textView == nil || replacesActiveView || pane == preferredSourcePane
+        let navigation = pane == preferredSourcePane ? pendingNavigationRange : nil
+        let selections = navigation.map { [$0] } ?? state.selections ?? selectedRanges
         let length = (textView.editorSource as NSString).length
-        let restored = selectedRanges.map { range in
+        let restored = selections.map { range in
             let location = min(max(0, range.location), length)
             return NSRange(location: location, length: min(max(0, range.length), length - location))
         }
         textView.setEditorSelectedRanges(restored, affinity: .upstream)
-        selectedRanges = textView.editorSelectedRanges
-        selectedRange = selectedRanges[0]
-        if let scrollView { restoreScroll(in: scrollView) }
-        if pendingNavigationLocation != nil {
+        state.scrollOrigin = state.scrollOrigin ?? scrollOrigin
+        if becomesActive { activate(textView, scrollView: scrollView) }
+        if navigation != nil {
+            pendingNavigationRange = nil
+            state.revealsSelectionOnAttach = textView.window == nil && scrollView != nil
             textView.scrollRangeToVisible(textView.selectedRange())
-            pendingNavigationLocation = nil
+        } else if let scrollView {
+            restoreScroll(in: scrollView)
         }
     }
 
-    func disconnect(_ textView: NSTextView, scrollView: NSScrollView? = nil) {
+    func disconnect(_ textView: NSTextView, scrollView: NSScrollView? = nil, pane: EditorSourcePane = .primary) {
+        guard let state = sourcePanes[pane], state.view === textView else { return }
+        rememberPosition(of: textView, in: state, scrollView: scrollView)
+        state.view = nil
         guard self.textView === textView else { return }
-        unicodeInspector?.close()
-        unicodeInspector = nil
-        let selections = transitionSelections ?? textView.editorSelectedRanges
-        if let first = selections.first {
-            selectedRange = first
-            selectedRanges = selections
-        }
-        if let scrollView { scrollOrigin = scrollView.contentView.bounds.origin }
-        if let window = textView.window {
-            shouldRestoreFocus = window.firstResponder === textView
+        transitionSelections = nil
+        if let selections = state.selections { selectionDidChange(selections) }
+        if let origin = state.scrollOrigin { scrollOrigin = origin }
+        if pane == preferredSourcePane, textView.window != nil {
+            shouldRestoreFocus = paneContainsWindowFocus(textView)
         }
         self.textView = nil
-        hasActiveEditor = false
+        if let remaining = sourcePanes.values.compactMap(\.view).first {
+            activate(remaining, scrollView: remaining.enclosingScrollView)
+        } else {
+            unicodeInspector?.close()
+            unicodeInspector = nil
+            hasActiveEditor = false
+        }
+    }
+
+    private func rememberPosition(of view: NSTextView, in state: SourcePaneState, scrollView: NSScrollView?) {
+        state.selections = (textView === view ? transitionSelections : nil) ?? view.editorSelectedRanges
+        if let scrollView { state.scrollOrigin = scrollView.contentView.bounds.origin }
+    }
+
+    private func activate(_ view: NSTextView, scrollView: NSScrollView?) {
+        if textView !== view {
+            unicodeInspector?.close()
+            unicodeInspector = nil
+            selectionHistory.removeAll()
+            selectionHistoryText = nil
+            expectedSelection = nil
+            automaticClosers.clear()
+            snippetSession = nil
+        }
+        textView = view
+        transitionSelections = nil
+        hasActiveEditor = true
+        invalidateDocumentSearchHighlights(for: view.editorSource)
+        selectionDidChange(view.editorSelectedRanges)
+        if let scrollView {
+            scrollDidChange(scrollView.contentView.bounds.origin, in: scrollView, keepsSourceLocations: false)
+        }
+    }
+
+    func closeSourceSplit() {
+        preferredSourcePane = .primary
+        guard let primary = sourcePanes[.primary]?.view, let secondary = sourcePanes[.secondary]?.view,
+              textView === secondary else { return }
+        if paneContainsWindowFocus(secondary) {
+            secondary.window?.makeFirstResponder(primary)
+        }
+        if textView !== primary { activate(primary, scrollView: primary.enclosingScrollView) }
+    }
+
+    func updateEditorEditability(_ editable: Bool) {
+        for state in sourcePanes.values { state.view?.updateEditorEditability(editable) }
+    }
+
+    private func paneContainsWindowFocus(_ view: NSTextView) -> Bool {
+        guard let responder = view.window?.firstResponder else { return false }
+        if responder === view { return true }
+        guard let scrollView = view.enclosingScrollView else { return false }
+        if let fieldEditor = responder as? NSTextView, fieldEditor.isFieldEditor,
+           let control = fieldEditor.delegate as? NSView {
+            return control.isDescendant(of: scrollView)
+        }
+        return (responder as? NSView)?.isDescendant(of: scrollView) == true
     }
 
     func prepareForViewTransition() {
@@ -325,14 +400,14 @@ final class MarkdownEditorModel: ObservableObject {
     }
 
     func scrollDidChange(_ origin: NSPoint, in scrollView: NSScrollView,
-                         sourceLocations: ClosedRange<Int>? = nil) {
+                         sourceLocations: ClosedRange<Int>? = nil, keepsSourceLocations: Bool = true) {
         scrollOrigin = origin
         let visible = max(1, scrollView.contentView.bounds.height)
         let document = max(visible, scrollView.contentView.documentRect.height)
         let previous = viewport
         let next = EditorViewport(topFraction: Double(min(1, max(0, origin.y / document))),
                                   visibleFraction: Double(min(1, visible / document)),
-                                  sourceLocations: sourceLocations ?? previous.sourceLocations)
+                                  sourceLocations: sourceLocations ?? (keepsSourceLocations ? previous.sourceLocations : nil))
         if abs(next.topFraction - previous.topFraction) >= 0.001 ||
             abs(next.visibleFraction - previous.visibleFraction) >= 0.001 ||
             next.sourceLocations != previous.sourceLocations {
@@ -348,6 +423,8 @@ final class MarkdownEditorModel: ObservableObject {
         selectedRange = range
         selectedRanges = [range]
         scrollOrigin = NSPoint(x: max(0, scrollX), y: max(0, scrollY))
+        sourcePanes[preferredSourcePane]?.selections = [range]
+        sourcePanes[preferredSourcePane]?.scrollOrigin = scrollOrigin
         if let textView {
             textView.setSelectedRange(range)
             if let scrollView = textView.enclosingScrollView { restoreScroll(in: scrollView) }
@@ -355,18 +432,30 @@ final class MarkdownEditorModel: ObservableObject {
     }
 
     func restoreScroll(in scrollView: NSScrollView) {
-        scrollView.contentView.scroll(to: scrollOrigin)
+        guard let view = scrollView.documentView as? NSTextView else { return }
+        let state = sourcePanes.values.first { $0.view === view }
+        if let state, state.revealsSelectionOnAttach, view.window != nil {
+            state.revealsSelectionOnAttach = false
+            view.scrollRangeToVisible(view.selectedRange())
+        } else {
+            scrollView.contentView.scroll(to: state?.scrollOrigin ?? scrollOrigin)
+        }
         scrollView.reflectScrolledClipView(scrollView.contentView)
-        scrollDidChange(scrollView.contentView.bounds.origin, in: scrollView)
+        if textView === view {
+            scrollDidChange(scrollView.contentView.bounds.origin, in: scrollView)
+        }
     }
 
     func editorDidGainFocus(_ textView: NSTextView) {
-        guard self.textView === textView else { return }
+        guard let pane = sourcePanes.first(where: { $0.value.view === textView })?.key else { return }
+        preferredSourcePane = pane
         shouldRestoreFocus = true
+        if self.textView !== textView { activate(textView, scrollView: textView.enclosingScrollView) }
     }
 
     func restoreFocusIfNeeded(_ textView: NSTextView) {
-        guard self.textView === textView, shouldRestoreFocus else { return }
+        guard self.textView === textView, sourcePanes[preferredSourcePane]?.view === textView,
+              shouldRestoreFocus else { return }
         textView.window?.makeFirstResponder(textView)
     }
 
@@ -516,10 +605,10 @@ final class MarkdownEditorModel: ObservableObject {
         guard let textView else {
             selectedRange = NSRange(location: location, length: max(0, sourceRange.length))
             selectedRanges = [selectedRange]
-            pendingNavigationLocation = location
+            pendingNavigationRange = selectedRange
             return
         }
-        pendingNavigationLocation = nil
+        pendingNavigationRange = nil
         let length = (textView.editorSource as NSString).length
         let safeLocation = min(location, length)
         let range = NSRange(location: safeLocation,
@@ -624,6 +713,11 @@ final class MarkdownEditorModel: ObservableObject {
         let edit = plan.edit
         guard textView.shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
         textView.breakUndoCoalescing()
+        let editor = textView as? EditorTextView
+        editor?.pendingDisjointEdits = plan.edits.map {
+            CollaborativeTextReplacement(range: $0.range, replacement: $0.replacement)
+        }
+        defer { editor?.pendingDisjointEdits = nil }
         textView.replaceEditorCharacters(in: edit.range, with: edit.replacement)
         selectionHistory.removeAll()
         selectionHistoryText = nil
@@ -1152,7 +1246,7 @@ final class MarkdownEditorModel: ObservableObject {
         documentSearchHighlightSource = expectedSource
         documentSearchHighlightRanges = drawableRanges
         updateEditorState { $0.hasDocumentSearchHighlights = true }
-        textView?.needsDisplay = true
+        for state in sourcePanes.values { state.view?.needsDisplay = true }
         return true
     }
 
@@ -1161,7 +1255,7 @@ final class MarkdownEditorModel: ObservableObject {
         documentSearchHighlightSource = nil
         documentSearchHighlightRanges = []
         updateEditorState { $0.hasDocumentSearchHighlights = false }
-        textView?.needsDisplay = true
+        for state in sourcePanes.values { state.view?.needsDisplay = true }
     }
 
     func invalidateDocumentSearchHighlights(for source: String) {

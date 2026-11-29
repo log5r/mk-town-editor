@@ -156,7 +156,22 @@ private struct PreviewUpdateActionsKey: FocusedValueKey {
     typealias Value = PreviewUpdateActions
 }
 
+struct SourceSplitActions {
+    let isSplit: Bool
+    let orientation: EditorSplitOrientation
+    let toggle: () -> Void
+    let setOrientation: (EditorSplitOrientation) -> Void
+}
+
+private struct SourceSplitActionsKey: FocusedValueKey {
+    typealias Value = SourceSplitActions
+}
+
 extension FocusedValues {
+    var sourceSplitActions: SourceSplitActions? {
+        get { self[SourceSplitActionsKey.self] }
+        set { self[SourceSplitActionsKey.self] = newValue }
+    }
     var documentEditingActions: DocumentEditingActions? {
         get { self[DocumentEditingActionsKey.self] }
         set { self[DocumentEditingActionsKey.self] = newValue }
@@ -295,6 +310,7 @@ struct MarkdownCommands: Commands {
     @FocusedValue(\.textFormatActions) private var textFormatActions
     @FocusedValue(\.previewSearchActions) private var previewSearchActions
     @FocusedValue(\.previewUpdateActions) private var previewUpdateActions
+    @FocusedValue(\.sourceSplitActions) private var sourceSplitActions
     @ObservedObject var settingsStore: EditorSettingsStore
     @ObservedObject var workspaceStore: WorkspaceStore
 
@@ -442,6 +458,20 @@ struct MarkdownCommands: Commands {
                 .disabled(zoomActions == nil)
         }
         CommandGroup(after: .toolbar) {
+            Divider()
+            Button(sourceSplitActions?.isSplit == true ? "分割を閉じる" : "エディタを分割") {
+                sourceSplitActions?.toggle()
+            }
+            .disabled(sourceSplitActions == nil)
+            Picker("エディタの分割方向", selection: Binding(
+                get: { sourceSplitActions?.orientation ?? .sideBySide },
+                set: { sourceSplitActions?.setOrientation($0) })) {
+                ForEach(EditorSplitOrientation.allCases, id: \.self) { orientation in
+                    Text(orientation.title).tag(orientation)
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(sourceSplitActions?.isSplit != true)
             Divider()
             Button(previewUpdateActions?.isPaused == true ? "プレビューの自動更新を再開"
                                                          : "プレビューの自動更新を一時停止") {

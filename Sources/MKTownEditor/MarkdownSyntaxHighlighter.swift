@@ -20,6 +20,7 @@ struct MarkdownSyntaxSpan: Equatable, Sendable {
 }
 
 enum MarkdownSyntaxHighlighter {
+    typealias ColorRun = (range: NSRange, role: MarkdownSyntaxSpan.Role?)
     private static let emphasisExpressions: [(String, NSRegularExpression)] =
         ["**", "__", "~~", "*", "_"].map { marker in
             let escaped = NSRegularExpression.escapedPattern(for: marker)
@@ -208,15 +209,14 @@ enum MarkdownSyntaxHighlighter {
     }
 
     /// 文字ごとに最後に指定された役割を求め、同じ役割が続く区間にまとめる。役割のない区間は `nil`。
-    static func coloredRuns(_ spans: [MarkdownSyntaxSpan], length: Int)
-        -> [(range: NSRange, role: MarkdownSyntaxSpan.Role?)] {
+    static func coloredRuns(_ spans: [MarkdownSyntaxSpan], length: Int) -> [ColorRun] {
         guard length > 0 else { return [] }
         var roles: [MarkdownSyntaxSpan.Role?] = Array(repeating: nil, count: length)
         for span in spans where span.range.length > 0 && span.range.location >= 0 &&
             NSMaxRange(span.range) <= length {
             for index in span.range.location..<NSMaxRange(span.range) { roles[index] = span.role }
         }
-        var runs: [(range: NSRange, role: MarkdownSyntaxSpan.Role?)] = []
+        var runs: [ColorRun] = []
         var start = 0
         for index in 1...length where index == length || roles[index] != roles[start] {
             runs.append((NSRange(location: start, length: index - start), roles[start]))
@@ -231,10 +231,16 @@ enum MarkdownSyntaxHighlighter {
     @MainActor
     static func apply(to textView: NSTextView, spans providedSpans: [MarkdownSyntaxSpan]? = nil,
                       palette: EditorThemePalette = .navy) {
-        guard !textView.hasMarkedText(), let layoutManager = textView.layoutManager,
+        guard !textView.hasMarkedText(), textView.layoutManager != nil,
               let length = textView.textStorage?.length, length > 0 else { return }
-        let desired = coloredRuns(providedSpans ?? spans(in: textView.string), length: length)
-        for run in desired {
+        apply(to: textView, runs: coloredRuns(providedSpans ?? spans(in: textView.string), length: length),
+              palette: palette)
+    }
+
+    @MainActor
+    static func apply(to textView: NSTextView, runs: [ColorRun], palette: EditorThemePalette) {
+        guard !textView.hasMarkedText(), let layoutManager = textView.layoutManager else { return }
+        for run in runs {
             let wanted = run.role.map(palette.color(for:))
             var position = run.range.location
             let runEnd = NSMaxRange(run.range)

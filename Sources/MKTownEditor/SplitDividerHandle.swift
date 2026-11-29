@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The divider between the editor and the preview. It is an AppKit view so it gets what
+/// The divider between editing or preview panes. It is an AppKit view so it gets what
 /// `NSSplitView` dividers offer: the resize cursor, a highlighted line while dragging,
 /// double-click to restore an even split, and the splitter accessibility role (#25).
 ///
@@ -11,6 +11,7 @@ struct SplitDividerHandle: NSViewRepresentable {
     /// True when the panes sit side by side, so the divider line is vertical.
     let isVertical: Bool
     let valueDescription: String
+    var accessibilityLabel = String(localized: "編集とプレビューの分割位置")
     /// Translation along the split axis since the drag began, positive toward the trailing or bottom pane.
     let onDrag: (CGFloat) -> Void
     let onDragEnded: () -> Void
@@ -36,6 +37,7 @@ struct SplitDividerHandle: NSViewRepresentable {
             view.needsDisplay = true
         }
         view.setAccessibilityValue(valueDescription)
+        view.setAccessibilityLabel(accessibilityLabel)
         view.onDrag = onDrag
         view.onDragEnded = onDragEnded
         view.onReset = onReset
