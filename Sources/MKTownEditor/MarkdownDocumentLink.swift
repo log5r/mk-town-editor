@@ -29,9 +29,14 @@ final class DocumentLinkNavigation: ObservableObject {
         let range: NSRange
     }
 
+    struct PendingExternalLocation: Equatable {
+        let location: ExternalEditorLocation
+        let id = UUID()
+    }
+
     @Published private(set) var pending: Pending?
     @Published private(set) var pendingPosition: PendingPosition?
-    @Published private(set) var pendingLines: [URL: Int] = [:]
+    @Published private(set) var pendingExternalLocations: [URL: PendingExternalLocation] = [:]
     @Published private(set) var pendingTaskToggle: WorkspaceTaskItem?
     @Published private(set) var pendingReadOnlyOpens: [URL: UUID] = [:]
 
@@ -75,24 +80,28 @@ final class DocumentLinkNavigation: ObservableObject {
         }
     }
 
-    func requestLine(in fileURL: URL, line: Int) {
-        guard line > 0 else { return }
-        pendingLines[fileURL.resolvingSymlinksInPath().standardizedFileURL] = line
+    @discardableResult
+    func requestExternalLocation(_ location: ExternalEditorLocation, in fileURL: URL) -> UUID {
+        let pending = PendingExternalLocation(location: location)
+        pendingExternalLocations[fileURL.resolvingSymlinksInPath().standardizedFileURL] = pending
+        return pending.id
     }
 
-    func takeLine(for fileURL: URL) -> Int? {
-        pendingLines.removeValue(forKey: fileURL.resolvingSymlinksInPath().standardizedFileURL)
+    func takeExternalLocation(for fileURL: URL) -> ExternalEditorLocation? {
+        pendingExternalLocations.removeValue(forKey: fileURL.resolvingSymlinksInPath().standardizedFileURL)?.location
     }
 
-    func cancelLine(for fileURL: URL) {
-        pendingLines.removeValue(forKey: fileURL.resolvingSymlinksInPath().standardizedFileURL)
+    func cancelExternalLocation(for fileURL: URL, id: UUID) {
+        let key = fileURL.resolvingSymlinksInPath().standardizedFileURL
+        guard pendingExternalLocations[key]?.id == id else { return }
+        pendingExternalLocations.removeValue(forKey: key)
     }
 
     /// Whether the window about to show `fileURL` will switch to the editor as soon as it appears,
     /// for a line from mktown-open or a position from search, backlinks, tasks or bookmarks.
     func hasPendingEditorPosition(for fileURL: URL) -> Bool {
         let key = fileURL.resolvingSymlinksInPath().standardizedFileURL
-        return pendingLines[key] != nil || pendingPosition?.fileURL == key
+        return pendingExternalLocations[key] != nil || pendingPosition?.fileURL == key
     }
 
     func requestPosition(in fileURL: URL, range: NSRange) {

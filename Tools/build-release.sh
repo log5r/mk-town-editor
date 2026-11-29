@@ -109,21 +109,31 @@ distribution="$work/MKTownEditor-${RELEASE_TAG#v}"
 mkdir -p "$distribution"
 app="$distribution/MKTownEditor.app"
 ditto "$work/MKTownEditor.xcarchive/Products/Applications/MKTownEditor.app" "$app"
-for architecture in arm64 x86_64; do
-    lipo "$app/Contents/MacOS/MKTownEditor" -verify_arch "$architecture"
+helper="$app/Contents/MacOS/mktown-open"
+if [[ ! -x "$helper" ]]; then
+    echo 'Archive is missing the mktown-open executable.' >&2
+    exit 1
+fi
+for executable in "$app/Contents/MacOS/MKTownEditor" "$helper"; do
+    for architecture in arm64 x86_64; do
+        lipo "$executable" -verify_arch "$architecture"
+    done
 done
 codesign --verify --deep --strict --verbose=2 "$app"
 codesign --display --verbose=4 "$app" 2> "$work/signature.txt"
-python3 - "$app/Contents/Info.plist" "$work/signature.txt" "$release_version" "$RELEASE_BUILD_NUMBER" <<'PY'
+codesign --display --verbose=4 "$helper" 2> "$work/helper-signature.txt"
+python3 - "$app/Contents/Info.plist" "$release_version" "$RELEASE_BUILD_NUMBER" \
+    "$work/signature.txt" "$work/helper-signature.txt" <<'PY'
 import os, pathlib, plistlib, sys
 info = plistlib.loads(pathlib.Path(sys.argv[1]).read_bytes())
-signature = pathlib.Path(sys.argv[2]).read_text()
-if (info.get('CFBundleShortVersionString'), info.get('CFBundleVersion')) != tuple(sys.argv[3:5]):
+if (info.get('CFBundleShortVersionString'), info.get('CFBundleVersion')) != tuple(sys.argv[2:4]):
     sys.exit('Archive version does not match the release metadata.')
-if ('Authority=Developer ID Application:' not in signature or
-        'TeamIdentifier=' + os.environ['APPLE_TEAM_ID'] not in signature or
-        'runtime' not in signature or 'Timestamp=' not in signature):
-    sys.exit('Archive must have Developer ID signing, the expected Team, Hardened Runtime and a secure timestamp.')
+for executable, path in zip(('MKTownEditor', 'mktown-open'), sys.argv[4:]):
+    signature = pathlib.Path(path).read_text()
+    if ('Authority=Developer ID Application:' not in signature or
+            'TeamIdentifier=' + os.environ['APPLE_TEAM_ID'] not in signature or
+            'runtime' not in signature or 'Timestamp=' not in signature):
+        sys.exit(f'{executable} must have Developer ID signing, the expected Team, Hardened Runtime and a secure timestamp.')
 PY
 
 xcrun notarytool store-credentials MKTownEditor-notary --keychain "$keychain" \

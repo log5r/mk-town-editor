@@ -6,8 +6,8 @@ struct MKTownEditorApp: App {
     @NSApplicationDelegateAdaptor(ExternalDocumentOpenAppDelegate.self) private var appDelegate
     @StateObject private var settingsStore = EditorSettingsStore()
     @StateObject private var documentLinkNavigation = DocumentLinkNavigation.shared
-    @StateObject private var workspaceStore = WorkspaceStore()
     @StateObject private var layoutActivation = WorkspaceLayoutActivation()
+    private var workspaceStore: WorkspaceStore { appDelegate.workspace }
 
     var body: some Scene {
         DocumentGroup(newDocument: MarkdownDocument()) { file in
@@ -35,6 +35,7 @@ struct MarkdownDocumentWindow: View {
     @EnvironmentObject private var settingsStore: EditorSettingsStore
     @EnvironmentObject private var workspaceStore: WorkspaceStore
     @State private var isReadOnly = false
+    @State private var externalConfiguration: ExternalDocumentOpenTracker.Configuration?
 
     init(document: Binding<MarkdownDocument>, fileURL: URL?) {
         _document = document
@@ -46,7 +47,16 @@ struct MarkdownDocumentWindow: View {
             if let data = document.pendingEncodingData {
                 MarkdownEncodingPicker(sourceData: data, onOpen: { document = $0 })
             } else {
-                EditorWorkspace(document: $document, fileURL: fileURL, isReadOnly: readOnlyBinding)
+                EditorWorkspace(document: $document, fileURL: fileURL, isReadOnly: readOnlyBinding,
+                                externalConfiguration: externalConfiguration)
+            }
+        }
+        .background {
+            if fileURL == nil {
+                ExternalDocumentWindowReader { configuration in
+                    externalConfiguration = configuration
+                    if configuration.isReadOnly { isReadOnly = true }
+                }
             }
         }
         .onChange(of: fileURL, initial: true) { receiveReadOnlyOpen() }
@@ -83,6 +93,41 @@ struct MarkdownDocumentWindow: View {
         guard let fileURL, hasPendingReadOnlyOpen else { return }
         isReadOnly = true
         navigation.finishReadOnlyOpen(for: fileURL)
+    }
+}
+
+private struct ExternalDocumentWindowReader: NSViewRepresentable {
+    let receive: (ExternalDocumentOpenTracker.Configuration) -> Void
+
+    func makeNSView(context: Context) -> WindowReader {
+        WindowReader(receive: receive)
+    }
+
+    func updateNSView(_ view: WindowReader, context: Context) {
+        view.receive = receive
+    }
+
+    final class WindowReader: NSView {
+        var receive: (ExternalDocumentOpenTracker.Configuration) -> Void
+
+        init(receive: @escaping (ExternalDocumentOpenTracker.Configuration) -> Void) {
+            self.receive = receive
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // AppKit finishes assigning the document's window controller during this update.
+            Task { @MainActor [weak self] in
+                guard let self, let window,
+                      let configuration = ExternalDocumentOpenTracker.shared.takeConfiguration(for: window)
+                else { return }
+                receive(configuration)
+            }
+        }
     }
 }
 

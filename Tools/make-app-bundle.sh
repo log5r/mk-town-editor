@@ -6,6 +6,7 @@
 # PRODUCTS_DIR is the directory printed by `swift build --show-bin-path`. The bundle receives
 # Support/Info.plist with its build settings expanded, so Launch Services registers the URL
 # scheme, the Markdown document type, the Services menu item and the local network keys.
+# The mktown-open command is compiled for the same architectures as the app executable.
 # The SwiftPM resource bundles go into Contents/Resources, where the generated `Bundle.module`
 # accessor looks first (`Bundle.main.resourceURL`), and the compiled string tables are copied
 # next to them for the UI language. actool compiles the Icon Composer document Support/AppIcon.icon
@@ -116,6 +117,23 @@ for localization in "${localizations[@]}"; do
         "$bundle/Contents/Info.plist"
 done
 
+# Match the app's architectures so the command runs wherever this bundle does.
+sdk_path=$(xcrun --sdk macosx --show-sdk-path)
+architectures=$(xcrun lipo -archs "$products/$executable_name")
+helper_slices=()
+for architecture in $architectures; do
+    slice="$staging/mktown-open-$architecture"
+    xcrun --sdk macosx swiftc -O -swift-version 6 -sdk "$sdk_path" \
+        -target "$architecture-apple-macosx$deployment_target" "$root/Tools/mktown-open.swift" -o "$slice"
+    helper_slices+=("$slice")
+done
+helper="$bundle/Contents/MacOS/mktown-open"
+if [[ ${#helper_slices[@]} -eq 1 ]]; then
+    mv -- "${helper_slices[0]}" "$helper"
+else
+    xcrun lipo -create "${helper_slices[@]}" -output "$helper"
+fi
+codesign --force --sign - --timestamp=none "$helper"
 codesign --force --sign - --timestamp=none "$bundle"
 
 rm -rf -- "$app"

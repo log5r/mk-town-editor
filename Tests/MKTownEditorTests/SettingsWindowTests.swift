@@ -218,6 +218,14 @@ final class SettingsWindowTests: XCTestCase {
         }
     }
 
+    func testCommandLineInstallCommandQuotesTheBundledExecutablePath() {
+        let executable = URL(fileURLWithPath: "/Applications/Editor's Notes $(test).app/Contents/MacOS/mktown-open")
+        XCTAssertEqual(EditorPreferencesView.commandLineInstallationCommand(for: executable), """
+            mkdir -p "$HOME/.local/bin" && ln -s '/Applications/Editor'\\''s Notes $(test).app/Contents/MacOS/mktown-open' "$HOME/.local/bin/mktown-open" &&
+            export PATH="$HOME/.local/bin:$PATH"
+            """)
+    }
+
     func testSharedThemeFilenamesFitInAFileSystemComponent() {
         let family = "👩‍👩‍👧‍👦"
         let file = SharedThemeFile(data: Data(), title: String(repeating: family, count: 80))

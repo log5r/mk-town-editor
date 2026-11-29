@@ -66,6 +66,30 @@ class XcodeProjectTests(unittest.TestCase):
         script = (REPOSITORY / "Tools" / "make-app-bundle.sh").read_text()
         self.assertIn("app_icon_name=AppIcon\n", script)
 
+    def test_macos_app_builds_and_embeds_the_signed_command_line_tool(self):
+        target = self.target("MKTownEditor")
+        tool = self.target("mktown-open")
+        self.assertEqual(tool["productType"], "com.apple.product-type.tool")
+        self.assertIn(tool, [self.objects[self.objects[key]["target"]] for key in target["dependencies"]])
+        source_phase, = [self.objects[key] for key in tool["buildPhases"]
+                         if self.objects[key]["isa"] == "PBXSourcesBuildPhase"]
+        source, = [self.objects[self.objects[key]["fileRef"]] for key in source_phase["files"]]
+        self.assertEqual(source["path"], "mktown-open.swift")
+        tools = next(obj for obj in self.objects.values()
+                     if obj.get("isa") == "PBXGroup" and obj.get("path") == "Tools")
+        self.assertIn(source, [self.objects[key] for key in tools["children"]])
+        copy_phase, = [self.objects[key] for key in target["buildPhases"]
+                       if self.objects[key]["isa"] == "PBXCopyFilesBuildPhase"]
+        self.assertEqual(copy_phase["dstSubfolderSpec"], "6")  # Contents/MacOS
+        self.assertEqual(copy_phase["dstPath"], "")
+        embedded, = [self.objects[key] for key in copy_phase["files"]
+                     if self.objects[key]["fileRef"] == tool["productReference"]]
+        self.assertIn("CodeSignOnCopy", embedded["settings"]["ATTRIBUTES"])
+        for key in self.objects[tool["buildConfigurationList"]]["buildConfigurations"]:
+            settings = self.objects[key]["buildSettings"]
+            self.assertEqual(settings["SKIP_INSTALL"], "YES")
+            self.assertIn("MKTOWN_OPEN_XCODE", settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"].split())
+
     def test_unit_test_target_compiles_the_package_tests_hosted_by_the_app(self):
         target = self.target("MKTownEditorTests")
         self.assertEqual(target["productType"], "com.apple.product-type.bundle.unit-test")
@@ -100,8 +124,8 @@ class XcodeProjectTests(unittest.TestCase):
         self.assertEqual(len(projects), 1)
         project = projects[0]
         names = {self.objects[key]["name"] for key in project["targets"]}
-        self.assertEqual(names, {"MKTownEditor", "MKTownEditorTests",
-                                 "MKTownEditorMobile", "MKTownEditorMobileTests"})
+        self.assertEqual(names, {"MKTownEditor", "MKTownEditorTests", "MKTownEditorMobile",
+                                 "MKTownEditorMobileTests", "mktown-open"})
         for key in project["targets"]:
             self.assertIn(key, project["attributes"]["TargetAttributes"])
             self.assertIn(self.objects[key]["productReference"],
@@ -114,7 +138,7 @@ class XcodeProjectTests(unittest.TestCase):
             for setting in ("SDKROOT", "SUPPORTED_PLATFORMS", "MACOSX_DEPLOYMENT_TARGET",
                             "IPHONEOS_DEPLOYMENT_TARGET"):
                 self.assertNotIn(setting, settings)
-        for name in ("MKTownEditor", "MKTownEditorTests"):
+        for name in ("MKTownEditor", "MKTownEditorTests", "mktown-open"):
             target = self.target(name)
             for key in self.objects[target["buildConfigurationList"]]["buildConfigurations"]:
                 settings = self.objects[key]["buildSettings"]

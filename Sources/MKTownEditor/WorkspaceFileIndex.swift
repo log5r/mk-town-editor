@@ -481,11 +481,15 @@ final class WorkspaceStore: ObservableObject {
         panel.prompt = String(localized: "開く")
         if let rootURL { panel.directoryURL = rootURL.deletingLastPathComponent() }
         panel.beginAttached { [weak self] response in
-            guard response == .OK, let url = panel.url, let self else { return }
-            self.setRoot(url)
-            do { try self.saveBookmark(for: url) }
-            catch { self.errorMessage = error.localizedDescription }
+            guard response == .OK, let url = panel.url else { return }
+            self?.openFolder(at: url)
         }
+    }
+
+    func openFolder(at url: URL) {
+        setRoot(url)
+        do { try saveBookmark(for: url) }
+        catch { errorMessage = error.localizedDescription }
     }
 
     private func saveBookmark(for url: URL) throws {

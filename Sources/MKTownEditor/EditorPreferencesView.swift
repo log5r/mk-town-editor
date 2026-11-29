@@ -138,9 +138,37 @@ struct EditorPreferencesView: View {
                 Toggle("リモート画像を読み込む", isOn: binding(\.loadsRemoteImages, default: false))
                 Toggle("外部リンクのホバー時にページ情報を取得", isOn: binding(\.loadsExternalLinkPreviews, default: false))
             }
+            commandLineSection
             SettingsArchiveSection(settingsStore: settingsStore)
         }
         .formStyle(.grouped)
+    }
+
+    private var commandLineSection: some View {
+        Section("コマンドライン") {
+            if let executable = Bundle.main.url(forAuxiliaryExecutable: "mktown-open"),
+               FileManager.default.isExecutableFile(atPath: executable.path) {
+                Button("インストールコマンドをコピー") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(Self.commandLineInstallationCommand(for: executable), forType: .string)
+                }
+                Text("コピーしたコマンドをターミナルで実行すると、~/.local/bin にシンボリックリンクを作成します。新しいターミナルでも使うには、末尾の export 行を ~/.zshrc などのシェル設定に追加してください。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("このビルドには mktown-open が含まれていません。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    static func commandLineInstallationCommand(for executable: URL) -> String {
+        // Close and reopen the shell's single-quoted string at each apostrophe in the path.
+        let quotedPath = "'" + executable.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return """
+        mkdir -p "$HOME/.local/bin" && ln -s \(quotedPath) "$HOME/.local/bin/mktown-open" &&
+        export PATH="$HOME/.local/bin:$PATH"
+        """
     }
 
     private var editorPane: some View {

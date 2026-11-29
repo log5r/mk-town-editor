@@ -177,7 +177,7 @@ final class EditorWorkspacePersistenceTests: XCTestCase {
         let (root, a, _) = try temporaryDocuments()
         defer { try? FileManager.default.removeItem(at: root) }
         let navigation = DocumentLinkNavigation()
-        navigation.requestLine(in: a, line: 3)
+        navigation.requestExternalLocation(.init(line: 3, column: nil, focusesEditor: true), in: a)
         let opened = host(fileURL: a, defaults: defaults, opening: .alwaysPreview,
                           navigation: navigation, savedMode: .preview)
         defer { opened.window.orderOut(nil) }

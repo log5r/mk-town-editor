@@ -1,4 +1,4 @@
-"""Test the app bundle assembly without compiling: python3 Tools/test_make_app_bundle.py."""
+"""Test the app bundle assembly without building the main app."""
 
 import json
 import os
@@ -38,15 +38,23 @@ def app_target_build_settings():
 
 
 class MakeAppBundleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.fixture = Path(temporary.name).resolve() / "MKTownEditor"
+        cls.fixture_source = cls.fixture.with_suffix(".c")
+        cls.fixture_source.write_text("int main(void) { return 0; }\n")
+        subprocess.run(["xcrun", "--sdk", "macosx", "clang", str(cls.fixture_source), "-o", str(cls.fixture)],
+                       check=True, capture_output=True)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.products = self.root / "products with spaces"
         self.products.mkdir()
-        # Any Mach-O executable works; codesign replaces its signature in the copy.
-        shutil.copyfile("/usr/bin/true", self.products / "MKTownEditor")
-        (self.products / "MKTownEditor").chmod(0o755)
+        shutil.copy2(self.fixture, self.products / "MKTownEditor")
         for name in ("MKTownEditor_MKTownEditor", "SwiftMath_SwiftMath"):
             resources = self.products / f"{name}.bundle" / "Contents" / "Resources"
             resources.mkdir(parents=True)
@@ -100,6 +108,20 @@ class MakeAppBundleTests(unittest.TestCase):
             (resources / "SwiftMath_SwiftMath.bundle" / "Contents" / "Resources" / "resource.txt")
             .read_text(), "SwiftMath_SwiftMath")
 
+    def test_packages_a_runnable_command_for_the_apps_architectures(self):
+        subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64", "-arch", "x86_64",
+                        str(self.fixture_source), "-o", str(self.products / "MKTownEditor")],
+                       check=True, capture_output=True)
+        result = self.run_script(str(self.products), str(self.app))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        helper = self.app / "Contents" / "MacOS" / "mktown-open"
+        self.assertTrue(os.access(helper, os.X_OK))
+        architectures = subprocess.check_output(["xcrun", "lipo", "-archs", str(helper)], text=True)
+        self.assertEqual(set(architectures.split()), {"arm64", "x86_64"})
+        command = subprocess.run([str(helper), "--help"], capture_output=True, text=True)
+        self.assertEqual(command.returncode, 0, command.stderr)
+        self.assertIn("Usage: mktown-open", command.stdout)
+
     def test_copies_the_app_string_tables_to_the_main_bundle(self):
         """SwiftUI resolves `Text` keys in Bundle.main, so the tables cannot stay in the module bundle."""
         self.assertEqual(self.run_script(str(self.products), str(self.app)).returncode, 0)
@@ -137,7 +159,7 @@ class MakeAppBundleTests(unittest.TestCase):
         AppKit would then draw the pre-Liquid Glass compatibility look (docs/swiftpm-sdk-version.md)."""
         executable = self.products / "MKTownEditor"
         subprocess.run(["xcrun", "vtool", "-set-build-version", "macos", "14.0", "14.0", "-replace",
-                        "-output", str(executable), "/usr/bin/true"],
+                        "-output", str(executable), str(self.fixture)],
                        check=True, capture_output=True)
         result = self.run_script(str(self.products), str(self.app))
         self.assertEqual(result.returncode, 1)
@@ -173,7 +195,7 @@ class MakeAppBundleTests(unittest.TestCase):
 
     def test_signs_the_bundle_ad_hoc(self):
         self.assertEqual(self.run_script(str(self.products), str(self.app)).returncode, 0)
-        verify = subprocess.run(["codesign", "--verify", "--strict", str(self.app)],
+        verify = subprocess.run(["codesign", "--verify", "--deep", "--strict", str(self.app)],
                                 capture_output=True, text=True)
         self.assertEqual(verify.returncode, 0, verify.stderr)
         details = subprocess.run(["codesign", "--display", "--verbose=2", str(self.app)],

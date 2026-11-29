@@ -167,11 +167,14 @@ struct EditorWorkspace: View {
     @Binding var document: MarkdownDocument
     @Binding var isReadOnly: Bool
     let fileURL: URL?
+    private let externalConfiguration: ExternalDocumentOpenTracker.Configuration?
 
-    init(document: Binding<MarkdownDocument>, fileURL: URL?, isReadOnly: Binding<Bool> = .constant(false)) {
+    init(document: Binding<MarkdownDocument>, fileURL: URL?, isReadOnly: Binding<Bool> = .constant(false),
+         externalConfiguration: ExternalDocumentOpenTracker.Configuration? = nil) {
         _document = document
         _isReadOnly = isReadOnly
         self.fileURL = fileURL
+        self.externalConfiguration = externalConfiguration
         _toolbarInstanceID = State(initialValue: EditorToolbarInstanceID(documentURL: fileURL))
     }
 
@@ -1468,8 +1471,16 @@ struct EditorWorkspace: View {
                 unsavedMode = legacyMode.flatMap(EditorMode.init(rawValue:)) ?? settingsStore.app.defaultMode
             }
             legacyMode = nil
-            receivePendingExternalLine()
+            receivePendingExternalLocation()
             receivePendingWorkspaceTask()
+        }
+        .onChange(of: externalConfiguration, initial: true) { _, configuration in
+            guard let configuration else { return }
+            if configuration.showingWorkspace {
+                sidebarTab = .files
+                sidebarVisibility = .all
+            }
+            if let location = configuration.editorLocation { applyExternalLocation(location) }
         }
         .onDisappear {
             savePosition(for: fileURL)
@@ -1563,7 +1574,7 @@ struct EditorWorkspace: View {
                 break
             }
             restorePosition(for: newURL)
-            receivePendingExternalLine()
+            receivePendingExternalLocation()
             receivePendingWorkspaceTask()
         }
         .onChange(of: MarkdownSourceText(document.text)) { _, source in
@@ -1650,8 +1661,8 @@ struct EditorWorkspace: View {
         .onChange(of: documentLinkNavigation.pendingPosition) { _, _ in
             receivePendingSearchPosition()
         }
-        .onChange(of: documentLinkNavigation.pendingLines) { _, _ in
-            receivePendingExternalLine()
+        .onChange(of: documentLinkNavigation.pendingExternalLocations) { _, _ in
+            receivePendingExternalLocation()
         }
         .onChange(of: documentLinkNavigation.pendingTaskToggle) { _, _ in
             receivePendingWorkspaceTask()
@@ -2471,11 +2482,16 @@ struct EditorWorkspace: View {
         editorModel.selectAndReveal(range)
     }
 
-    private func receivePendingExternalLine() {
-        guard let fileURL, let line = documentLinkNavigation.takeLine(for: fileURL) else { return }
+    private func receivePendingExternalLocation() {
+        guard let fileURL, let location = documentLinkNavigation.takeExternalLocation(for: fileURL) else { return }
+        applyExternalLocation(location)
+    }
+
+    private func applyExternalLocation(_ location: ExternalEditorLocation) {
         mode.wrappedValue = .editor
-        let location = MarkdownLineIndex(document.text).destination(for: line).utf16Location
-        navigate(to: location)
+        if let offset = location.utf16Offset(in: document.text) {
+            navigate(to: offset, focusesEditor: location.focusesEditor)
+        }
     }
 
     private func receivePendingWorkspaceTask() {
