@@ -10836,6 +10836,56 @@
         }
       }
     },
+    "エディタを分割" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Editor"
+          }
+        }
+      }
+    },
+    "分割を閉じる" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Editor Split"
+          }
+        }
+      }
+    },
+    "エディタの分割方向" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editor Split Orientation"
+          }
+        }
+      }
+    },
+    "エディタの分割位置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editor split divider"
+          }
+        }
+      }
+    },
+    "第1ペイン %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First pane %lld%%"
+          }
+        }
+      }
+    },
     "編集 %lld%%" : {
       "localizations" : {
         "en" : {

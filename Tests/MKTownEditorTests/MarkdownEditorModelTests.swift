@@ -129,6 +129,30 @@ final class MarkdownEditorModelTests: XCTestCase {
         withExtendedLifetime(observation) {}
     }
 
+    func testNavigationFromPreviewWaitsForTheLastActivePane() {
+        let model = MarkdownEditorModel()
+        let source = "first\nsecond\nthird"
+        let primary = NSTextView()
+        let secondary = NSTextView()
+        primary.string = source
+        secondary.string = source
+        model.connect(primary)
+        model.connect(secondary, pane: .secondary)
+        primary.setSelectedRange(NSRange(location: 1, length: 0))
+        model.editorDidGainFocus(secondary)
+        model.disconnect(secondary, pane: .secondary)
+        model.disconnect(primary)
+
+        let destination = NSRange(location: 13, length: 5)
+        model.selectAndReveal(destination)
+        model.connect(primary)
+        XCTAssertEqual(primary.selectedRange(), NSRange(location: 1, length: 0))
+        model.connect(secondary, pane: .secondary)
+        XCTAssertTrue(model.textView === secondary)
+        XCTAssertEqual(secondary.selectedRange(), destination)
+        XCTAssertEqual(model.selectedRange, destination)
+    }
+
     func testScrollCallbackAndViewportPublicationAreDeferred() async {
         let model = MarkdownEditorModel()
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))

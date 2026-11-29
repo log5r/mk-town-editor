@@ -186,6 +186,7 @@ struct EditorWorkspace: View {
     @Environment(\.openDocument) private var openDocument
     @Environment(\.openSettings) private var openSettings
     @StateObject private var editorModel = MarkdownEditorModel()
+    @State private var sourceEditorSession = MarkdownEditorSession()
     @State private var deferredPaletteCommand: EditorCommand?
     /// スクロール・選択のたびに書き換わる補助状態。変更でビュー全体を再評価しないよう参照型で保持する。
     @State private var transientState = EditorWorkspaceTransientState()
@@ -209,6 +210,10 @@ struct EditorWorkspace: View {
     @State private var splitOrientation: EditorSplitOrientation = .sideBySide
     @State private var previewFirst = false
     @State private var splitDragStart: Double?
+    @State private var showsSourceSplit = false
+    @State private var sourceSplitOrientation: EditorSplitOrientation = .sideBySide
+    @State private var sourceSplitRatio = 0.5
+    @State private var sourceSplitDragStart: Double?
     @State private var previewNavigationTarget: PreviewNavigationTarget?
     @State private var navigationSequence = 0
     @State private var showingGoToLine = false
@@ -338,7 +343,7 @@ struct EditorWorkspace: View {
     private func toggleReadOnly() {
         guard !workspaceStore.isDocumentLocked(fileURL) else { return }
         isReadOnly.toggle()
-        editorModel.textView?.updateEditorEditability(canEditDocument)
+        editorModel.updateEditorEditability(canEditDocument)
     }
 
     enum SidebarTab: String, CaseIterable {
@@ -405,7 +410,7 @@ struct EditorWorkspace: View {
         Binding(
             get: { displayedMode },
             set: { newMode in
-                if displayedMode != newMode { editorModel.prepareForViewTransition() }
+                if displayedMode != .preview, newMode == .preview { editorModel.prepareForViewTransition() }
                 sessionMode.select()
                 if let fileURL {
                     settingsStore.setMode(newMode, for: fileURL)
@@ -835,6 +840,9 @@ struct EditorWorkspace: View {
                                            dialect: documentContext.markdownDialect,
                                            preferredSnapshot: analysisStore.snapshot)
                 }))
+        .focusedSceneValue(\.sourceSplitActions, SourceSplitActions(
+            isSplit: showsSourceSplit, orientation: sourceSplitOrientation,
+            toggle: toggleSourceSplit, setOrientation: setSourceSplitOrientation))
         .focusedSceneValue(\.openEncodingImportAction) { chooseEncodingImport() }
     }
 
@@ -1682,56 +1690,43 @@ struct EditorWorkspace: View {
 
     @ViewBuilder
     private var editorContent: some View {
-        switch mode.wrappedValue {
-        case .editor:
-            sourceEditor
-        case .split:
-            splitEditor
-        case .preview:
+        if mode.wrappedValue == .preview {
             previewPane(synchronizesScroll: false)
+        } else {
+            editingSurface
         }
     }
 
-    private var splitEditor: some View {
+    private var editingSurface: some View {
         GeometryReader { geometry in
-            if splitOrientation == .sideBySide {
-                let extent = EditorSplitSizing.editorExtent(total: geometry.size.width,
-                    ratio: splitRatio, minimum: 280)
-                HStack(spacing: 0) {
-                    if previewFirst {
-                        splitPreview.frame(maxWidth: .infinity)
-                        splitDivider(total: geometry.size.width, minimum: 280,
-                            horizontal: true)
-                        sourceEditor.frame(width: extent)
-                    } else {
-                        sourceEditor.frame(width: extent)
-                        splitDivider(total: geometry.size.width, minimum: 280,
-                            horizontal: true)
-                        splitPreview.frame(maxWidth: .infinity)
-                    }
+            let showsPreview = mode.wrappedValue == .split
+            let horizontal = splitOrientation == .sideBySide
+            let total = horizontal ? geometry.size.width : geometry.size.height
+            let minimum: CGFloat = horizontal ? 280 : 180
+            let extent = EditorSplitSizing.editorExtent(total: total, ratio: splitRatio, minimum: minimum)
+            let layout = splitLayout(horizontal: horizontal)
+            layout {
+                if showsPreview && previewFirst {
+                    splitPreview(horizontal: horizontal)
+                    splitDivider(total: total, minimum: minimum, horizontal: horizontal)
                 }
-            } else {
-                let extent = EditorSplitSizing.editorExtent(total: geometry.size.height,
-                    ratio: splitRatio, minimum: 180)
-                VStack(spacing: 0) {
-                    if previewFirst {
-                        splitPreview.frame(maxHeight: .infinity)
-                        splitDivider(total: geometry.size.height, minimum: 180,
-                            horizontal: false)
-                        sourceEditor.frame(height: extent)
-                    } else {
-                        sourceEditor.frame(height: extent)
-                        splitDivider(total: geometry.size.height, minimum: 180,
-                            horizontal: false)
-                        splitPreview.frame(maxHeight: .infinity)
-                    }
+                sourceEditor.frame(width: showsPreview && horizontal ? extent : nil,
+                                   height: showsPreview && !horizontal ? extent : nil)
+                if showsPreview && !previewFirst {
+                    splitDivider(total: total, minimum: minimum, horizontal: horizontal)
+                    splitPreview(horizontal: horizontal)
                 }
             }
         }
     }
 
-    private var splitPreview: some View {
+    private func splitLayout(horizontal: Bool) -> AnyLayout {
+        horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+    }
+
+    private func splitPreview(horizontal: Bool) -> some View {
         previewPane(synchronizesScroll: true)
+            .frame(maxWidth: horizontal ? .infinity : nil, maxHeight: horizontal ? nil : .infinity)
     }
 
     private func previewPane(synchronizesScroll: Bool) -> some View {
@@ -2927,32 +2922,40 @@ struct EditorWorkspace: View {
         editorModel.selectAndReveal(range)
     }
 
+    private func toggleSourceSplit() {
+        if showsSourceSplit {
+            editorModel.closeSourceSplit()
+            sourceSplitDragStart = nil
+        } else if displayedMode == .preview {
+            mode.wrappedValue = .editor
+        }
+        showsSourceSplit.toggle()
+    }
+
+    private func setSourceSplitOrientation(_ orientation: EditorSplitOrientation) {
+        sourceSplitDragStart = nil
+        sourceSplitOrientation = orientation
+    }
+
     private var sourceEditor: some View {
         let showsMinimap = settingsStore.app.showsMinimap ?? false
         return HStack(spacing: 0) {
-            MarkdownTextEditor(text: editableDocument.text, model: editorModel, document: editableDocument,
-                               textStyle: settingsStore.textStyle(for: fileURL),
-                               layoutOptions: settingsStore.layoutOptions(for: fileURL),
-                               sharedSnapshot: analysisStore.snapshot, usesSharedAnalysis: true,
-                               imageImportMode: settingsStore.imageImportMode(for: fileURL),
-                               tableAddsRowOnTab: settingsStore.app.tableAddsRowOnTab ?? true,
-                               proofing: settingsStore.proofing, proofingSettingsStore: settingsStore,
-                               snippets: settingsStore.app.effectiveSnippets,
-                               whitespaceOptions: EditorWhitespaceOptions(
-                                   showsCharacters: settingsStore.app.showsInvisibleCharacters ?? false,
-                                   showsIndentGuides: settingsStore.app.showsIndentGuides ?? false),
-                               whitespaceEditingOptions: settingsStore.whitespaceEditingOptions(for: fileURL),
-                               textTransformationOptions: settingsStore.app.textTransformationOptions,
-                               highlights: settingsStore.app.highlightOptions,
-                               isEditable: canEditDocument,
-                               onImageDrop: dropImage, onImagePaste: pasteImage,
-                               reportsMinimapSourceLocations: showsMinimap,
-                               onVisibleSourceChange: synchronizePreview(to:),
-                               documentContext: documentContext,
-                               loadsExternalLinkPreviews: settingsStore.app.loadsExternalLinkPreviews ?? false,
-                               usesInlineLivePresentation: settingsStore.app.usesInlineLivePresentation ?? false,
-                               usesTypewriterMode: settingsStore.app.usesTypewriterMode ?? false,
-                               theme: settingsStore.editorTheme)
+            GeometryReader { geometry in
+                let horizontal = sourceSplitOrientation == .sideBySide
+                let total = horizontal ? geometry.size.width : geometry.size.height
+                let minimum: CGFloat = horizontal ? 180 : 120
+                let extent = EditorSplitSizing.editorExtent(total: total, ratio: sourceSplitRatio, minimum: minimum)
+                let layout = splitLayout(horizontal: horizontal)
+                layout {
+                    sourcePane(.primary, showsMinimap: showsMinimap)
+                        .frame(width: showsSourceSplit && horizontal ? extent : nil,
+                               height: showsSourceSplit && !horizontal ? extent : nil)
+                    if showsSourceSplit {
+                        sourceSplitDivider(total: total, minimum: minimum, horizontal: horizontal)
+                        sourcePane(.secondary, showsMinimap: showsMinimap)
+                    }
+                }
+            }
             if showsMinimap {
                 Divider()
                 MarkdownMinimapView(source: document.text, viewportState: editorModel.viewportState) { location in
@@ -2961,6 +2964,60 @@ struct EditorWorkspace: View {
                 .modifier(EditorThemeSurface(theme: settingsStore.editorTheme))
             }
         }
+    }
+
+    private func sourcePane(_ pane: EditorSourcePane, showsMinimap: Bool) -> some View {
+        MarkdownTextEditor(text: editableDocument.text, model: editorModel, document: editableDocument,
+                           pane: pane, session: sourceEditorSession,
+                           textStyle: settingsStore.textStyle(for: fileURL),
+                           layoutOptions: settingsStore.layoutOptions(for: fileURL),
+                           sharedSnapshot: analysisStore.snapshot, usesSharedAnalysis: true,
+                           imageImportMode: settingsStore.imageImportMode(for: fileURL),
+                           tableAddsRowOnTab: settingsStore.app.tableAddsRowOnTab ?? true,
+                           proofing: settingsStore.proofing, proofingSettingsStore: settingsStore,
+                           snippets: settingsStore.app.effectiveSnippets,
+                           whitespaceOptions: EditorWhitespaceOptions(
+                               showsCharacters: settingsStore.app.showsInvisibleCharacters ?? false,
+                               showsIndentGuides: settingsStore.app.showsIndentGuides ?? false),
+                           whitespaceEditingOptions: settingsStore.whitespaceEditingOptions(for: fileURL),
+                           textTransformationOptions: settingsStore.app.textTransformationOptions,
+                           highlights: settingsStore.app.highlightOptions,
+                           isEditable: canEditDocument,
+                           onImageDrop: dropImage, onImagePaste: pasteImage,
+                           reportsMinimapSourceLocations: showsMinimap,
+                           onVisibleSourceChange: synchronizePreview(to:),
+                           documentContext: documentContext,
+                           loadsExternalLinkPreviews: settingsStore.app.loadsExternalLinkPreviews ?? false,
+                           usesInlineLivePresentation: settingsStore.app.usesInlineLivePresentation ?? false,
+                           usesTypewriterMode: settingsStore.app.usesTypewriterMode ?? false,
+                           theme: settingsStore.editorTheme)
+    }
+
+    private func sourceSplitDivider(total: CGFloat, minimum: CGFloat, horizontal: Bool) -> some View {
+        let available = max(1, total - SplitDividerHandle.thickness)
+        let extent = EditorSplitSizing.editorExtent(total: total, ratio: sourceSplitRatio, minimum: minimum)
+        return SplitDividerHandle(
+            isVertical: horizontal,
+            valueDescription: String(localized: "第1ペイン \(Int((extent / available) * 100))%"),
+            accessibilityLabel: String(localized: "エディタの分割位置"),
+            onDrag: { delta in
+                if sourceSplitDragStart == nil { sourceSplitDragStart = Double(extent / available) }
+                sourceSplitRatio = EditorSplitSizing.draggedRatio(from: sourceSplitDragStart ?? sourceSplitRatio,
+                    delta: delta, total: total, minimum: minimum, editorTrailing: false)
+            },
+            onDragEnded: { sourceSplitDragStart = nil },
+            onReset: {
+                sourceSplitDragStart = nil
+                sourceSplitRatio = 0.5
+            },
+            onAdjust: { increment in
+                let delta = available * (increment ? 0.05 : -0.05)
+                sourceSplitRatio = EditorSplitSizing.draggedRatio(from: Double(extent / available),
+                    delta: delta, total: total, minimum: minimum, editorTrailing: false)
+            })
+            .frame(width: horizontal ? SplitDividerHandle.thickness : nil,
+                   height: horizontal ? nil : SplitDividerHandle.thickness)
+            .help("ドラッグで大きさを調整、ダブルクリックで均等に分割")
     }
 
     private func registerOpenBuffer(for url: URL) {

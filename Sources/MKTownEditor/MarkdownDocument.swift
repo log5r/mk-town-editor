@@ -50,6 +50,10 @@ struct MarkdownDocument: FileDocument {
 
     #if os(macOS)
     private(set) var saveWhitespaceConfiguration = MarkdownSaveWhitespaceConfiguration()
+    // FileDocument writes a copy of this value. Keep the save revision in shared
+    // storage so the editor can close a typing undo group at that save point.
+    private var serializedSaves = OSAllocatedUnfairLock(initialState: 0)
+    var saveRevision: Int { serializedSaves.withLock { $0 } }
     private(set) var encoding: MarkdownTextEncoding = .utf8
     private(set) var pendingEncodingData: Data?
     private var hasUTF16BOM = false
@@ -227,9 +231,11 @@ struct MarkdownDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         #if os(macOS)
-        try FileWrapper(regularFileWithContents: dataForSave())
+        let wrapper = FileWrapper(regularFileWithContents: try dataForSave())
+        serializedSaves.withLock { $0 += 1 }
+        return wrapper
         #else
-        try FileWrapper(regularFileWithContents: encodedData())
+        return FileWrapper(regularFileWithContents: try encodedData())
         #endif
     }
 

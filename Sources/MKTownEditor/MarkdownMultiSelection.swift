@@ -2,6 +2,7 @@ import Foundation
 
 struct MarkdownMultiSelectionPlan {
     let edit: MarkdownEdit
+    let edits: [MarkdownEdit]
     let selections: [NSRange]
 
     static func make(style: MarkdownFormattingStyle, source: String,
@@ -38,7 +39,7 @@ struct MarkdownMultiSelectionPlan {
         replacement += original.substring(with: NSRange(location: cursor, length: end - cursor))
         return Self(edit: MarkdownEdit(range: NSRange(location: start, length: end - start),
                                        replacement: replacement, selection: finalSelections[0]),
-                    selections: finalSelections)
+                    edits: edits, selections: finalSelections)
     }
 }
 
