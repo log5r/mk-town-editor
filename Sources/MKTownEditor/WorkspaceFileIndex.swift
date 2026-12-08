@@ -10,25 +10,27 @@ struct WorkspaceNode: Identifiable, Sendable, Equatable {
         var pending = nodes[...]
         var stack: [WorkspaceNode] = []
         while let node = pending.popFirst() ?? stack.popLast() {
-            if node.url.standardizedFileURL.path == path { return node }
+            if node.id.path == path { return node }
             stack.append(contentsOf: node.children ?? [])
         }
         return nil
     }
 
+    /// Selection and row lookup use the same URL, standardized once during indexing.
+    let id: URL
     let url: URL
     let name: String
     let children: [WorkspaceNode]?
     let modifiedAt: Date?
 
     init(url: URL, name: String, children: [WorkspaceNode]?, modifiedAt: Date? = nil) {
+        id = url.standardizedFileURL
         self.url = url
         self.name = name
         self.children = children
         self.modifiedAt = modifiedAt
     }
 
-    var id: URL { url }
     var isDirectory: Bool { children != nil }
     var isEditableDocument: Bool { WorkspaceFileIndex.isDocumentFilename(url.lastPathComponent) }
 }

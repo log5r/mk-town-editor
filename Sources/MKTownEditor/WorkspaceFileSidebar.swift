@@ -285,34 +285,65 @@ struct WorkspaceFileSidebar: View {
 
 /// The folder tree with explicit disclosure state, so every tab of a folder shows the same
 /// folders open. Only this view observes the expansion, not the whole document window.
-private struct WorkspaceTreeRows: View {
+struct WorkspaceTreeRows: View {
     let nodes: [WorkspaceNode]
     @ObservedObject var expansion: WorkspaceTreeExpansion
     let isPinned: (WorkspaceNode) -> Bool
     let open: (WorkspaceNode) -> Void
 
     var body: some View {
-        ForEach(nodes) { node in
-            if let children = node.children {
-                DisclosureGroup(isExpanded: Binding(get: { expansion.isExpanded(node.url) },
-                                                    set: { expansion.setExpanded($0, for: node.url) })) {
-                    WorkspaceTreeRows(nodes: children, expansion: expansion, isPinned: isPinned, open: open)
-                } label: {
-                    HStack {
-                        Label(node.name, systemImage: "folder")
-                        if isPinned(node) { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
+        let runs = siblingRuns
+        ForEach(runs.indices, id: \.self) { index in
+            let run = runs[index]
+            if run.first?.isDirectory == true {
+                ForEach(run) { node in
+                    DisclosureGroup(isExpanded: Binding(get: { expansion.isExpanded(node.url) },
+                                                        set: { expansion.setExpanded($0, for: node.url) })) {
+                        WorkspaceTreeRows(nodes: node.children ?? [], expansion: expansion,
+                                          isPinned: isPinned, open: open)
+                    } label: {
+                        WorkspaceTreeLabel(node: node, isPinned: isPinned)
+                            .tag(node.id)
                     }
-                    .tag(node.url.standardizedFileURL)
                 }
             } else {
-                HStack {
-                    Label(node.name, systemImage: node.isEditableDocument ? "doc.text" : "paperclip")
-                    if isPinned(node) { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
+                ForEach(run) { node in
+                    WorkspaceTreeLabel(node: node, isPinned: isPinned)
+                        .activatesOnClick { open(node) }
                 }
-                .activatesOnClick { open(node) }
-                .tag(node.url.standardizedFileURL)
             }
         }
+    }
+
+    // A file always contributes one row. Let List enumerate those IDs without building
+    // every row to find out whether it also contains a disclosure group.
+    private var siblingRuns: [ArraySlice<WorkspaceNode>] {
+        var runs: [ArraySlice<WorkspaceNode>] = []
+        var remaining = nodes[...]
+        while let first = remaining.first {
+            let end = remaining.firstIndex { $0.isDirectory != first.isDirectory } ?? remaining.endIndex
+            runs.append(remaining[..<end])
+            remaining = remaining[end...]
+        }
+        return runs
+    }
+}
+
+/// List can identify offscreen rows without evaluating their icons or pin state.
+private struct WorkspaceTreeLabel: View {
+    let node: WorkspaceNode
+    let isPinned: (WorkspaceNode) -> Bool
+
+    var body: some View {
+        HStack {
+            Label(node.name, systemImage: icon)
+            if isPinned(node) { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
+        }
+    }
+
+    private var icon: String {
+        if node.isDirectory { return "folder" }
+        return node.isEditableDocument ? "doc.text" : "paperclip"
     }
 }
 
