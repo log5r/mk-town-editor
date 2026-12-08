@@ -5,6 +5,120 @@ import XCTest
 
 final class MarkdownRendererTests: XCTestCase {
     @MainActor
+    func testWikiLinkLabelsPreserveTargetsAndOriginalUTF16Ranges() throws {
+        let source = "🗺️ Index\n\n> - **[[ My Note ]]**\n>   [[sub/資料 & 説明|会議メモ]] [[ My Note ]]"
+        let context = DocumentContext(fileURL: nil, rendersWikiLinks: true)
+        let rendered = MarkdownRenderer.render(source, documentContext: context)
+        XCTAssertTrue(rendered.string.contains("My Note 会議メモ My Note"), rendered.string)
+        let links = wikiLinks(in: rendered)
+        XCTAssertEqual(links.map(\.link.target), ["My Note", "sub/資料 & 説明", "My Note"])
+        XCTAssertEqual(links.map(\.label), ["My Note", "会議メモ", "My Note"])
+        XCTAssertEqual(links.map(\.link.sourceRange), WorkspaceWikiLinks.links(in: source).map(\.range))
+        let first = try XCTUnwrap(links.first)
+        let location = (rendered.string as NSString).range(of: first.label).location
+        let font = try XCTUnwrap(rendered.attribute(.font, at: location, effectiveRange: nil) as? NSFont)
+        XCTAssertTrue(NSFontManager.shared.traits(of: font).contains(.boldFontMask))
+    }
+
+    @MainActor
+    func testWikiLinksLeaveCodeFrontMatterEscapesEmbedsAndMarkdownLinksAlone() {
+        let source = #"""
+            ---
+            title: "[[Front matter]]"
+            ---
+
+            `[[Inline code]]` <code>[[HTML Code]]</code> \[[Escaped]] ![[Embedded]] [[Open]] [[Note#Heading]]
+
+            [ordinary [[Label]]](https://example.com) [ordinary](https://example.com/[[Destination]])
+            [ordinary][ref]
+
+            [ref]: https://example.com
+
+            ```
+            [[Fenced code]]
+            ```
+            """#
+        let baseline = MarkdownRenderer.render(source)
+        let context = DocumentContext(fileURL: nil, rendersWikiLinks: true)
+        let rendered = MarkdownRenderer.render(source, documentContext: context)
+        XCTAssertEqual(wikiLinks(in: rendered).map(\.link.target), ["Open"])
+        XCTAssertEqual(rendered.string, baseline.string.replacingOccurrences(of: "[[Open]]", with: "Open"))
+        let renderedLinks = links(in: rendered).filter { MarkdownWikiLink(url: $0.url) == nil }
+        XCTAssertEqual(renderedLinks.map(\.url), links(in: baseline).map(\.url))
+        XCTAssertEqual(renderedLinks.map(\.label), links(in: baseline).map(\.label))
+    }
+
+    @MainActor
+    func testWikiLinksPreserveInlineMathAttachmentsAndFallback() {
+        let source = #"🧮 [[Before]] $[[A,B]]$ $\mktownUnknownCommand{[[Missing]]}$ [[After]]"#
+        let context = DocumentContext(fileURL: nil, rendersWikiLinks: true)
+        let baseline = MarkdownRenderer.render(source)
+        let rendered = MarkdownRenderer.render(source, documentContext: context)
+        XCTAssertEqual(rendered.string, baseline.string
+            .replacingOccurrences(of: "[[Before]]", with: "Before")
+            .replacingOccurrences(of: "[[After]]", with: "After"))
+        XCTAssertEqual(wikiLinks(in: rendered).map(\.link.target), ["Before", "After"])
+        let attachmentRange = (rendered.string as NSString).range(of: "\u{FFFC}")
+        XCTAssertNotEqual(attachmentRange.location, NSNotFound)
+        if attachmentRange.location != NSNotFound {
+            XCTAssertTrue(rendered.attribute(.attachment, at: attachmentRange.location,
+                                             effectiveRange: nil) is MarkdownMathAttachment)
+        }
+        XCTAssertTrue(rendered.string.contains(#"$\mktownUnknownCommand{[[Missing]]}$"#))
+    }
+
+    @MainActor
+    func testWikiLinksAreOptInAndRequireExtendedMarkdown() {
+        let source = "[[Note|タイトル]]"
+        XCTAssertTrue(wikiLinks(in: MarkdownRenderer.render(source)).isEmpty)
+        let context = DocumentContext(fileURL: nil, markdownDialect: .basic, rendersWikiLinks: true)
+        XCTAssertTrue(wikiLinks(in: MarkdownRenderer.render(source, documentContext: context)).isEmpty)
+    }
+
+    @MainActor
+    func testWikiLinkRenderCacheKeepsSourceRangesForRepeatedAndMovedContent() throws {
+        let context = DocumentContext(fileURL: nil, rendersWikiLinks: true)
+        let source = "Title\n\n[[Note]]\n\n[[Note]]"
+        let cache = PreviewRenderCache()
+        for prefix in ["", "🗺️\n\n"] {
+            let analysis = MarkdownAnalysis(prefix + source)
+            let renderedLinks = analysis.blocks.filter { $0.content == "[[Note]]" }.flatMap { block in
+                wikiLinks(in: cache.render(block, in: analysis, context: context, zoom: 1))
+            }
+            XCTAssertEqual(renderedLinks.map(\.link.sourceRange), WorkspaceWikiLinks.links(in: prefix + source).map(\.range))
+        }
+
+        let table = MarkdownAnalysis(#"| [[Note\|Alias]] | [[Note\|Alias]] |"# + "\n| --- | --- |")
+        let block = try XCTUnwrap(table.blocks.first { $0.kind == .table })
+        let header = try XCTUnwrap(block.table?.header)
+        let row = (table.source as NSString).lineRange(for: NSRange(location: 0, length: 0))
+        let ranges = table.sourceRanges(for: header, in: row)
+        let links = zip(header, ranges).flatMap { cell, range in
+            wikiLinks(in: cache.renderCell(cell, in: table, context: context, zoom: 1,
+                                           sourceRange: range, escapesTablePipes: true))
+        }
+        XCTAssertEqual(links.map(\.link.sourceRange), ranges.compactMap { $0 })
+        XCTAssertEqual(links.map(\.link.target), ["Note", "Note"])
+        XCTAssertEqual(links.map(\.label), ["Alias", "Alias"])
+    }
+
+    private func wikiLinks(in text: NSAttributedString) -> [(link: MarkdownWikiLink, label: String)] {
+        links(in: text).compactMap { item in
+            MarkdownWikiLink(url: item.url).map { ($0, item.label) }
+        }
+    }
+
+    private func links(in text: NSAttributedString) -> [(url: URL, label: String)] {
+        var links: [(URL, String)] = []
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let url = value as? URL {
+                links.append((url, (text.string as NSString).substring(with: range)))
+            }
+        }
+        return links
+    }
+
+    @MainActor
     func testFootnoteReferencesRenderInOrderWithBacklinks() {
         let markdown = "Body[^b] and `[^b]`.\n\n[^b]: Explanation"
         let rendered = MarkdownRenderer.render(markdown)

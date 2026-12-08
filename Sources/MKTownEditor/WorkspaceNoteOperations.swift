@@ -167,14 +167,15 @@ enum WorkspaceNoteOperations {
         for wiki in WorkspaceWikiLinks.links(in: source, analysis: analysis) {
             guard let target = WorkspaceWikiLinks.resolve(wiki.target, from: sourceURL,
                 index: documentIndex) else { continue }
+            guard futureIndex.resolveWikiLink(wiki.target, from: destinationURL).url
+                != futureIndex.canonicalURL(target) else { continue }
             let replacement = WorkspaceWikiLinks.target(for: target,
                 from: destinationURL, index: futureIndex)
             if replacement != wiki.target { edits.append((wiki.targetRange, replacement)) }
         }
         for embed in WorkspaceDocumentEmbed.links(in: source, analysis: analysis) {
-            guard let target = WorkspaceWikiLinks.resolve(embed.target, from: sourceURL,
-                index: documentIndex) else { continue }
-            let replacement = WorkspaceWikiLinks.target(for: target,
+            guard let target = documentIndex.resolveEmbed(embed.target, from: sourceURL) else { continue }
+            let replacement = WorkspaceWikiLinks.embedTarget(for: target,
                 from: destinationURL, index: futureIndex)
             if replacement != embed.target { edits.append((embed.targetRange, replacement)) }
         }

@@ -13,6 +13,77 @@ final class PreviewInlineTextTests: XCTestCase {
         Support.preview(source, onRevealSource: { _ in })
     }
 
+    func testWikiLinkAliasOpensFromBothPreviewLayouts() throws {
+        let source = "詳しくは [[ MyNote | 会議メモ ]] を参照。\n\n別の段落。\n"
+        for isStructured in [false, true] {
+            var preview = Support.preview(source)
+            if isStructured { preview.onRevealSource = { _ in } }
+            var openedTargets: [String] = []
+            preview.onOpenDocument = { link in
+                guard case let .wiki(target) = link else {
+                    XCTFail("Expected a Wiki link, got \(link)")
+                    return
+                }
+                openedTargets.append(target)
+            }
+
+            try Support.hosted(preview) { host in
+                XCTAssertEqual(Support.textViews(in: host).count, isStructured ? 2 : 1)
+                try Support.activateRenderedLink(labeled: "会議メモ", in: host)
+                XCTAssertEqual(openedTargets, ["MyNote"])
+            }
+        }
+    }
+
+    func testTabAndShiftTabSelectWikiLinksAndReturnOpensTheSelection() throws {
+        var preview = structuredPreview("[[First|会議メモ]] と [[Second|詳細資料]]\n")
+        var openedTargets: [String] = []
+        preview.onOpenDocument = { link in
+            if case let .wiki(target) = link { openedTargets.append(target) }
+        }
+
+        try Support.hosted(preview) { host in
+            let view = try Support.textView("会議メモ と 詳細資料", in: host)
+            @MainActor func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                    modifierFlags: modifiers, timestamp: 0, windowNumber: view.window?.windowNumber ?? 0,
+                    context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                    isARepeat: false, keyCode: code))
+                view.keyDown(with: event)
+            }
+            @MainActor func selection() -> String {
+                (view.string as NSString).substring(with: view.selectedRange())
+            }
+
+            try key("\t", code: 48)
+            XCTAssertEqual(selection(), "会議メモ")
+            try key("\t", code: 48)
+            XCTAssertEqual(selection(), "詳細資料")
+            try key("\r", code: 36)
+            try key("\u{19}", code: 48, modifiers: .shift)
+            XCTAssertEqual(selection(), "会議メモ")
+            try key("\r", code: 36)
+            XCTAssertEqual(openedTargets, ["Second", "First"])
+        }
+    }
+
+    func testWikiAliasIsExposedAsAnAccessibleLinkAndPressOpensIt() throws {
+        var preview = structuredPreview("読む [[MyNote|会議メモ]]。\n")
+        var openedTargets: [String] = []
+        preview.onOpenDocument = { link in
+            if case let .wiki(target) = link { openedTargets.append(target) }
+        }
+
+        try Support.hosted(preview) { host in
+            let view = try Support.textView("読む 会議メモ。", in: host)
+            let link = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityProtocol }
+                .first { $0.accessibilityRole() == .link })
+            XCTAssertEqual(link.accessibilityTitle(), "会議メモ")
+            _ = link.accessibilityPerformPress()
+            XCTAssertEqual(openedTargets, ["MyNote"])
+        }
+    }
+
     func testPlainParagraphsAndHeadingsAreDrawnInTextViews() {
         Support.hosted(structuredPreview("# 見出し\n\n最初の段落です。\n\n二番目の段落です。\n")) { host in
             XCTAssertEqual(Support.textViews(in: host).map(\.string), ["見出し", "最初の段落です。", "二番目の段落です。"])
@@ -193,5 +264,18 @@ final class PreviewInlineTextTests: XCTestCase {
                 }
             }
         }
+    }
+}
+
+extension PreviewLayoutTestSupport {
+    static func activateRenderedLink(labeled label: String, in host: NSView) throws {
+        let view = try XCTUnwrap(textViews(in: host).first { $0.string.contains(label) })
+        let attributedText = view.attributedString()
+        let labelRange = (attributedText.string as NSString).range(of: label)
+        var linkRange = NSRange()
+        let link = try XCTUnwrap(attributedText.attribute(.link, at: labelRange.location,
+            longestEffectiveRange: &linkRange, in: NSRange(location: 0, length: attributedText.length)))
+        XCTAssertEqual(linkRange, labelRange)
+        view.clicked(onLink: link, at: labelRange.location)
     }
 }

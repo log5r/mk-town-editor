@@ -86,6 +86,39 @@ final class LocalImagePreviewTests: XCTestCase {
         XCTAssertFalse(manager.isOpen)
     }
 
+    func testDetachedPreviewOpensWikiLinkFromTheUpdatedDocumentURL() async throws {
+        let suite = "mktown-detached-preview-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = DetachedPreviewWindowManager()
+        defer { manager.close() }
+        let existingWindows = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
+        let initialURL = URL(fileURLWithPath: "/tmp/old/Index.md")
+        let movedURL = URL(fileURLWithPath: "/tmp/new/Index.md")
+        let opened = expectation(description: "Detached preview opens the Wiki link")
+        manager.show(document: .constant(MarkdownDocument(text: "[[MyNote|会議メモ]]")),
+            documentURL: initialURL, settingsStore: EditorSettingsStore(defaults: defaults),
+            workspaceStore: WorkspaceStore(defaults: defaults), updates: PreviewUpdateController(),
+            openLink: { link, source in
+                defer { opened.fulfill() }
+                XCTAssertEqual(source, movedURL)
+                guard case let .wiki(target) = link else {
+                    XCTFail("Expected a Wiki link, got \(link)")
+                    return
+                }
+                XCTAssertEqual(target, "MyNote")
+            })
+
+        let window = try XCTUnwrap(NSApplication.shared.windows.first {
+            $0.isVisible && !existingWindows.contains(ObjectIdentifier($0))
+        })
+        let host = try XCTUnwrap(window.contentView)
+        host.layoutSubtreeIfNeeded()
+        manager.updateDocumentURL(movedURL)
+        try PreviewLayoutTestSupport.activateRenderedLink(labeled: "会議メモ", in: host)
+        await fulfillment(of: [opened], timeout: 2)
+    }
+
     func testImageInspectionLinkRejectsUnsupportedSchemes() {
         let remote = URL(string: "https://example.com/a%20b.png")!
         XCTAssertEqual(MarkdownImageInspectionLink.destination(

@@ -57,6 +57,9 @@ enum MarkdownLinkHoverContentLoader {
                         loadsExternalPages: Bool,
                         fetchExternal: @escaping @Sendable (URL) async throws -> String = fetchPageTitle)
         async -> MarkdownLinkHoverContent {
+        if let link = MarkdownWikiLink(url: url) {
+            return MarkdownLinkHoverContent(title: link.target, excerpt: "", destination: "[[\(link.target)]]")
+        }
         if let fragment = MarkdownHeadingIndex.localFragment(in: url) {
             return localContent(currentSource, title: context.fileURL?.lastPathComponent ?? "",
                                 fragment: fragment, destination: url.absoluteString)

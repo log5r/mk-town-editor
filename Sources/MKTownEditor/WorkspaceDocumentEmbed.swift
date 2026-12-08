@@ -76,8 +76,7 @@ enum WorkspaceDocumentEmbed {
         guard depth < maximumDepth else {
             return WorkspaceEmbedExpansion(text: "", issues: [String(localized: "埋め込みの展開深度を超えました")])
         }
-        guard let target = WorkspaceWikiLinks.resolve(reference.target, from: documentURL,
-            index: index) else {
+        guard let target = index.resolveEmbed(reference.target, from: documentURL) else {
             return WorkspaceEmbedExpansion(text: "", issues: [String(localized: "埋め込み先が見つかりません: \(reference.target)")])
         }
         guard !ancestors.contains(target) else {
@@ -113,8 +112,7 @@ enum WorkspaceDocumentEmbed {
             let expanded = expand(child, from: target, index: index, load: load,
                 ancestors: ancestors.union([target]), depth: depth + 1)
             issues += expanded.issues
-            let childText = WorkspaceWikiLinks.resolve(child.target, from: target,
-                index: index).map {
+            let childText = index.resolveEmbed(child.target, from: target).map {
                     relocateLocalLinks(in: expanded.text, from: $0, to: target)
                 } ?? expanded.text
             replacements.append((range, childText + (line.hasSuffix("\n") ? "\n" : "")))

@@ -4,6 +4,11 @@ struct MarkdownDocumentLink: Equatable {
     let fileURL: URL
     let fragment: String?
 
+    init(fileURL: URL, fragment: String? = nil) {
+        self.fileURL = fileURL
+        self.fragment = fragment
+    }
+
     init?(url: URL, context: DocumentContext) {
         guard url.scheme == nil, url.host == nil, !url.path.isEmpty,
               let fileURL = context.resolveLocalResource(url.path),
@@ -11,6 +16,83 @@ struct MarkdownDocumentLink: Equatable {
         self.fileURL = fileURL
         fragment = url.fragment.flatMap { value in
             value.isEmpty ? nil : (value.removingPercentEncoding ?? value)
+        }
+    }
+}
+
+/// Shared by the native text view and the structured preview's OpenURLAction.
+enum PreviewDocumentLink {
+    case markdown(MarkdownDocumentLink)
+    case wiki(String)
+
+    init?(url: URL, context: DocumentContext) {
+        if context.markdownDialect == .extended, let link = MarkdownWikiLink(url: url) {
+            self = .wiki(link.target)
+        } else if let link = MarkdownDocumentLink(url: url, context: context) {
+            self = .markdown(link)
+        } else {
+            return nil
+        }
+    }
+}
+
+enum PreviewWikiLinkError: LocalizedError, Equatable {
+    case unsaved
+    case missing(String)
+    case ambiguous(String, [String])
+    case folderAccess
+
+    var errorDescription: String? {
+        switch self {
+        case .unsaved:
+            String(localized: "Wikiリンクを開くには、先にリンク元の書類を保存してください。")
+        case let .missing(target):
+            String(localized: "「\(target)」に一致するノートが見つかりません。")
+        case let .ambiguous(target, paths):
+            String(localized: "「\(target)」に一致するノートが複数あります。リンク先を相対パスで指定してください。") + "\n" + paths.joined(separator: "\n")
+        case .folderAccess:
+            String(localized: "ノートを読み込めません。「フォルダを開く…」でリンク元のフォルダを選択してください。")
+        }
+    }
+}
+
+enum PreviewWikiLinkDestination {
+    /// Called on activation. Recheck the indexed file because it may have been removed or replaced.
+    static func resolve(_ target: String, from source: URL?, workspaceIndex: WorkspaceDocumentIndex?,
+                        root: URL?) throws -> MarkdownDocumentLink {
+        guard let source else { throw PreviewWikiLinkError.unsaved }
+        let directory = source.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent()
+        let index = try withFileAccess(to: target) {
+            try workspaceIndex ?? WorkspaceDocumentIndex(siblingsOf: source, target: target)
+        }
+        switch index.resolveWikiLink(target, from: source) {
+        case .missing:
+            throw PreviewWikiLinkError.missing(target)
+        case let .ambiguous(urls):
+            let paths = urls.map { WorkspaceWikiLinks.relativePath(from: directory, to: $0) }.sorted()
+            throw PreviewWikiLinkError.ambiguous(target, paths)
+        case let .resolved(url):
+            let scope = (root ?? directory).resolvingSymlinksInPath().standardizedFileURL.pathComponents
+            let destination = url.resolvingSymlinksInPath().standardizedFileURL
+            guard destination.path == url.path, destination.pathComponents.starts(with: scope) else {
+                throw PreviewWikiLinkError.missing(target)
+            }
+            let values = try withFileAccess(to: target) {
+                // Directory enumeration can cache resource values on the original URL.
+                try URL(fileURLWithPath: destination.path).resourceValues(forKeys: [.isRegularFileKey, .isReadableKey])
+            }
+            guard values.isRegularFile == true else { throw PreviewWikiLinkError.missing(target) }
+            guard values.isReadable == true else { throw PreviewWikiLinkError.folderAccess }
+            return MarkdownDocumentLink(fileURL: destination)
+        }
+    }
+
+    private static func withFileAccess<T>(to target: String, _ read: () throws -> T) throws -> T {
+        do { return try read() }
+        catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) {
+            throw PreviewWikiLinkError.missing(target)
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            throw PreviewWikiLinkError.folderAccess
         }
     }
 }

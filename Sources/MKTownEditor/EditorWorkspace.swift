@@ -718,7 +718,7 @@ struct EditorWorkspace: View {
     private func openDetachedPreview() {
         detachedPreview.show(document: $document, documentURL: fileURL,
                              settingsStore: settingsStore,
-                             workspaceStore: workspaceStore, updates: previewUpdates)
+                             workspaceStore: workspaceStore, updates: previewUpdates, openLink: openLinkedDocument)
     }
 
     private func togglePreviewUpdates() {
@@ -1752,7 +1752,12 @@ struct EditorWorkspace: View {
             onToggleTask: taskAction, snapshot: presentation.snapshot, usesSharedAnalysis: true,
             navigationTarget: previewUpdates.state.isPaused && !isCurrent ? nil : previewNavigationTarget,
             searchRange: isCurrent ? previewSearchRange : nil,
-            onOpenHeading: headingAction, onOpenDocument: openLinkedDocument,
+            onOpenHeading: headingAction, onOpenDocument: { link in
+                Task {
+                    do { try await openLinkedDocument(link, from: fileURL) }
+                    catch { errorQueue.present(.documentLink(error.localizedDescription)) }
+                }
+            },
             workspaceDocumentURLs: (presentation.snapshot?.containsDocumentEmbeds
                 ?? displayedSource.contains("![[")) ? workspaceStore.documentURLs : [],
             workspaceContentRevisions: workspaceStore.contentRevisions,
@@ -2128,8 +2133,12 @@ struct EditorWorkspace: View {
     /// Every action that opens another document goes through here. In a folder's window a
     /// document of that folder opens as a tab of the same window; anything else opens on its own.
     private func openDocument(at url: URL) async throws {
+        try await openDocument(at: url, from: folderSession)
+    }
+
+    private func openDocument(at url: URL, from session: WorkspaceFolderSession?) async throws {
         if let workspaceCoordinator {
-            try await workspaceCoordinator.openDocument(at: url, from: folderSession)
+            try await workspaceCoordinator.openDocument(at: url, from: session)
         } else {
             try await WorkspaceWindowCoordinator.openStandaloneDocument(at: url)
         }
@@ -2237,20 +2246,32 @@ struct EditorWorkspace: View {
         navigate(to: entry)
     }
 
-    private func openLinkedDocument(_ url: URL) {
-        guard let link = MarkdownDocumentLink(url: url, context: documentContext) else { return }
-        if link.fileURL == fileURL {
+    private func openLinkedDocument(_ previewLink: PreviewDocumentLink, from source: URL?) async throws {
+        // A detached preview can outlive a rename or a change in the source window's folder.
+        let owner = workspaceCoordinator?.session(containingDocumentAt: source)
+        let link: MarkdownDocumentLink
+        switch previewLink {
+        case let .markdown(documentLink):
+            link = documentLink
+        case let .wiki(target):
+            let folder = workspaceCoordinator?.wikiLinkFolder(for: source, owner: owner)
+            if folder?.store.isRootUnavailable == true { throw PreviewWikiLinkError.folderAccess }
+            let index = folder?.store.documentIndex
+            let root = folder?.rootURL
+            link = try await DocumentWork.perform {
+                try PreviewWikiLinkDestination.resolve(target, from: source, workspaceIndex: index, root: root)
+            }
+        }
+        if link.fileURL.resolvingSymlinksInPath().standardizedFileURL == source?.resolvingSymlinksInPath().standardizedFileURL {
             if let fragment = link.fragment { navigateToHeading(fragment) }
             return
         }
         documentLinkNavigation.request(link)
-        Task {
-            do {
-                try await openDocument(at: link.fileURL)
-            } catch {
-                documentLinkNavigation.cancel(for: link.fileURL)
-                errorQueue.present(.documentLink(error.localizedDescription))
-            }
+        do {
+            try await openDocument(at: link.fileURL, from: owner)
+        } catch {
+            documentLinkNavigation.cancel(for: link.fileURL)
+            throw error
         }
     }
 

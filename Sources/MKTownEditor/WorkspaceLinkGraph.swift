@@ -32,7 +32,7 @@ struct WorkspaceLinkGraph: Sendable {
         let documents = flatten(nodes).map { $0.resolvingSymlinksInPath().standardizedFileURL }
             .filter { $0.path.hasPrefix(prefix) }
         let allowed = Set(documents)
-        let documentIndex = WorkspaceDocumentIndex(documents: documents)
+        let documentIndex = WorkspaceDocumentIndex(documents: documents, root: root)
         var edges = Set<WorkspaceGraphEdge>()
         var skipped = 0
         for sourceURL in documents {
@@ -77,8 +77,7 @@ struct WorkspaceLinkGraph: Sendable {
                     index: documentIndex))
             }
             for embed in WorkspaceDocumentEmbed.links(in: text, analysis: analysis) {
-                add(WorkspaceWikiLinks.resolve(embed.target, from: sourceURL,
-                    index: documentIndex))
+                add(documentIndex.resolveEmbed(embed.target, from: sourceURL))
             }
         }
         return Self(nodes: documents.sorted { $0.path < $1.path },

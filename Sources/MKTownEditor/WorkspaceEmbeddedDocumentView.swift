@@ -266,7 +266,7 @@ enum WorkspaceEmbedLoader {
             let result = try await DocumentWork.perform {
                 var cache = previousCache
                 var requested: Set<URL> = []
-                let target = WorkspaceWikiLinks.resolve(reference.target, from: documentURL, index: index)
+                let target = index.resolveEmbed(reference.target, from: documentURL)
                 let expansion = WorkspaceDocumentEmbed.expand(reference, from: documentURL, index: index) { url in
                     requested.insert(url)
                     guard known.contains(url), !Task.isCancelled else { return nil }

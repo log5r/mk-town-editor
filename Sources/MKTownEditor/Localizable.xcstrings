@@ -3915,6 +3915,46 @@
         }
       }
     },
+    "Wikiリンクを開くには、先にリンク元の書類を保存してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save the current document before opening a wiki link."
+          }
+        }
+      }
+    },
+    "「%@」に一致するノートが見つかりません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No note matches “%@”."
+          }
+        }
+      }
+    },
+    "「%@」に一致するノートが複数あります。リンク先を相対パスで指定してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multiple notes match “%@”. Use a relative path in the link."
+          }
+        }
+      }
+    },
+    "ノートを読み込めません。「フォルダを開く…」でリンク元のフォルダを選択してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The note could not be read. Choose Open Folder… and select the folder containing the current document."
+          }
+        }
+      }
+    },
     "Wikiリンク" : {
       "localizations" : {
         "en" : {
