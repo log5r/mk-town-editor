@@ -340,7 +340,9 @@ final class WorkspaceFolderSession: NSObject {
     private var members: [WeakWindow] = []
     private var isClosingFolder = false
     private var endHandlers: [() -> Void] = []
-    private var pendingConfirmation: CloseConfirmation?
+    /// The confirmation AppKit is showing for `closeFolder()`. It keeps itself alive until AppKit
+    /// answers; the session only needs it to stop waiting when the folder ends first.
+    private weak var pendingConfirmation: CloseConfirmation?
     private static var cascadePoint = NSPoint.zero
     /// Wide enough for a document window with the file sidebar shown (about 1030 points on
     /// macOS 27), so the first document takes the home window's frame without widening it.
@@ -526,10 +528,16 @@ final class WorkspaceFolderSession: NSObject {
     /// Closes the folder's documents after the standard save confirmation. Every document that
     /// needs one is asked first, and nothing closes until all of them agree: cancelling any of
     /// them leaves the folder exactly as it was.
+    ///
+    /// Only one close runs at a time. A call made while another is still asking returns `false`
+    /// at once and changes nothing; the running one decides. Returns `true` when the folder has
+    /// ended, including when it ended some other way while a confirmation was up.
     @discardableResult
     func closeFolder() async -> Bool {
         guard !isEnded else { return true }
+        guard !isClosingFolder else { return false }
         isClosingFolder = true
+        defer { isClosingFolder = false }
         for window in memberWindows {
             guard contains(window), let document = window.windowController?.document as? NSDocument,
                   Self.needsCloseConfirmation(document) else { continue }
@@ -541,10 +549,7 @@ final class WorkspaceFolderSession: NSObject {
             let canClose = await canClose(document)
             // The red button or the home window may have ended the folder while the sheet was up.
             if isEnded { return true }
-            guard canClose else {
-                isClosingFolder = false
-                return false
-            }
+            guard canClose else { return false }
         }
         // A document edited again after it agreed closes without a second question.
         for window in memberWindows where contains(window) {
@@ -566,9 +571,7 @@ final class WorkspaceFolderSession: NSObject {
     }
 
     private func canClose(_ document: NSDocument) async -> Bool {
-        // The delegate is not retained by AppKit, so it is held only until the answer arrives.
-        defer { pendingConfirmation = nil }
-        return await withCheckedContinuation { continuation in
+        await withCheckedContinuation { continuation in
             let confirmation = CloseConfirmation(continuation)
             pendingConfirmation = confirmation
             document.canClose(withDelegate: confirmation,
@@ -587,6 +590,8 @@ final class WorkspaceFolderSession: NSObject {
         NotificationCenter.default.removeObserver(self)
         members.removeAll()
         store.close()
+        // A close waiting for an answer finishes now; the answer, when it comes, is ignored.
+        pendingConfirmation?.abandon()
         // A sheet left on the closed home window would stay on screen for a folder that no longer
         // exists, such as the new document sheet when the folder is closed from the menu.
         if let sheet = homeWindow.attachedSheet { homeWindow.endSheet(sheet, returnCode: .cancel) }
@@ -601,14 +606,29 @@ final class WorkspaceFolderSession: NSObject {
     }
 }
 
-/// Receives `NSDocument.canClose(withDelegate:shouldClose:contextInfo:)`'s answer.
+/// Receives `NSDocument.canClose(withDelegate:shouldClose:contextInfo:)`'s answer. AppKit does
+/// not retain the delegate, so each confirmation keeps itself alive until its own answer arrives;
+/// no other owner can release it while AppKit still has to call it.
 @MainActor
 private final class CloseConfirmation: NSObject {
     private var continuation: CheckedContinuation<Bool, Never>?
+    private var retainedUntilAnswered: CloseConfirmation?
 
-    init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+    init(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = continuation
+        super.init()
+        retainedUntilAnswered = self
+    }
 
     @objc func document(_ document: NSDocument, shouldClose: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        finish(shouldClose)
+        retainedUntilAnswered = nil
+    }
+
+    /// Lets the waiting close go on without the answer. AppKit's later answer is then ignored.
+    func abandon() { finish(false) }
+
+    private func finish(_ shouldClose: Bool) {
         continuation?.resume(returning: shouldClose)
         continuation = nil
     }

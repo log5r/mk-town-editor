@@ -36,6 +36,31 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
         }
     }
 
+    /// Holds `canClose` until the test answers. Like AppKit, it does not retain the delegate.
+    final class DeferredCloseDocument: NSDocument {
+        private(set) var askCount = 0
+        private weak var delegate: AnyObject?
+        private var selector: Selector?
+
+        override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+                               contextInfo: UnsafeMutableRawPointer?) {
+            askCount += 1
+            self.delegate = delegate as AnyObject
+            selector = shouldCloseSelector
+        }
+
+        /// Answers the latest question. Returns `false` when its delegate no longer exists.
+        @discardableResult
+        func answer(_ shouldClose: Bool) -> Bool {
+            guard let delegate, let selector else { return false }
+            self.delegate = nil
+            self.selector = nil
+            typealias Answer = @convention(c) (AnyObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
+            unsafeBitCast(delegate.method(for: selector), to: Answer.self)(delegate, selector, self, shouldClose, nil)
+            return true
+        }
+    }
+
     private lazy var base: URL = {
         let base = URL(fileURLWithPath: "/private/tmp/workspace-coordinator-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -331,7 +356,13 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
         let session = coordinator.openFolder(at: root)
         try await coordinator.openDocument(at: note, from: session)
         let window = try window(of: note, in: harness)
-        let frame = NSRect(x: 240, y: 180, width: 820, height: 560)
+        // Inside the visible area of any screen: AppKit moves a window that sticks out when it is
+        // ordered in, and the CI runner's screen is 1024×768.
+        let visible = (window.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1024, height: 737)
+        let frame = NSRect(x: visible.minX + 40, y: visible.minY + 40,
+                           width: min(820, visible.width - 120), height: min(560, visible.height - 120)).integral
+        XCTAssertNotEqual(frame, session.homeWindow.frame, "the home window must move to the document's place")
         window.setFrame(frame, display: false)
 
         window.close()
@@ -453,6 +484,86 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
         XCTAssertTrue(documents.allSatisfy { $0.windowControllers.isEmpty })
         XCTAssertTrue(windows.allSatisfy { !$0.isVisible })
         XCTAssertTrue(coordinator.openSessions.isEmpty)
+    }
+
+    /// A second Close Folder while the first one's confirmation is up does nothing. Before, it
+    /// asked the document again and released the first delegate, which AppKit does not retain, so
+    /// the first close never finished (Codex review on PR #159).
+    func testCloseFolderWhileAConfirmationIsUpAsksOnceAndCanBeRetriedAfterCancelling() async throws {
+        let harness = Harness()
+        var documents: [DeferredCloseDocument] = []
+        harness.makeDocument = {
+            let document = DeferredCloseDocument()
+            documents.append(document)
+            return document
+        }
+        let coordinator = try makeCoordinator(harness)
+        let root = try folder("overlapping-close")
+        let url = try write("a", to: root.appendingPathComponent("a.md"))
+        let session = coordinator.openFolder(at: root)
+        try await coordinator.openDocument(at: url, from: session)
+        let document = try XCTUnwrap(documents.first)
+        document.updateChangeCount(.changeDone)
+        var ended = 0
+        session.onEnd { ended += 1 }
+
+        var firstResult: Bool?
+        Task { firstResult = await session.closeFolder() }
+        try await waitUntil { document.askCount == 1 }
+        // Not awaited directly: before the fix, the second call waited for an answer of its own.
+        var secondResult: Bool?
+        Task { secondResult = await session.closeFolder() }
+        try await waitUntil { secondResult != nil || document.askCount > 1 }
+        XCTAssertEqual(secondResult, false, "a close already in progress decides")
+        XCTAssertEqual(document.askCount, 1)
+
+        XCTAssertTrue(document.answer(false), "the first confirmation is still alive")
+        try await waitUntil { firstResult != nil }
+        XCTAssertEqual(firstResult, false)
+        XCTAssertFalse(session.isEnded)
+        XCTAssertFalse(document.windowControllers.isEmpty)
+
+        var retryResult: Bool?
+        Task { retryResult = await session.closeFolder() }
+        try await waitUntil { document.askCount == 2 }
+        XCTAssertEqual(document.askCount, 2, "a close after cancelling asks again")
+        XCTAssertTrue(document.answer(true))
+        try await waitUntil { retryResult != nil }
+        XCTAssertEqual(retryResult, true)
+        XCTAssertTrue(session.isEnded)
+        XCTAssertTrue(document.windowControllers.isEmpty)
+        XCTAssertEqual(ended, 1)
+    }
+
+    /// The folder ending another way while a confirmation is up finishes the waiting close at
+    /// once; the answer that comes later is ignored.
+    func testEndingTheFolderWhileAConfirmationIsUpFinishesTheWaitingClose() async throws {
+        let harness = Harness()
+        var documents: [DeferredCloseDocument] = []
+        harness.makeDocument = {
+            let document = DeferredCloseDocument()
+            documents.append(document)
+            return document
+        }
+        let coordinator = try makeCoordinator(harness)
+        let root = try folder("end-during-close")
+        let url = try write("a", to: root.appendingPathComponent("a.md"))
+        let session = coordinator.openFolder(at: root)
+        try await coordinator.openDocument(at: url, from: session)
+        let document = try XCTUnwrap(documents.first)
+        document.updateChangeCount(.changeDone)
+        var ended = 0
+        session.onEnd { ended += 1 }
+
+        var result: Bool?
+        Task { result = await session.closeFolder() }
+        try await waitUntil { document.askCount == 1 }
+        session.end()
+        try await waitUntil { result != nil }
+        XCTAssertEqual(result, true, "the close finishes without the answer")
+        XCTAssertTrue(document.answer(true), "the confirmation outlives the close it served")
+        XCTAssertEqual(ended, 1)
+        XCTAssertEqual(document.askCount, 1)
     }
 
     func testClosingTheFolderEndsASheetLeftOnItsHomeWindow() async throws {
