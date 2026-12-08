@@ -320,7 +320,14 @@ final class WorkspaceWindowCoordinator: ObservableObject {
 
 private final class WeakWindow {
     weak var window: NSWindow?
-    init(_ window: NSWindow) { self.window = window }
+    /// The identifier the window had before it joined the folder. A window that leaves the folder
+    /// but stays open gets it back, so it no longer groups with the folder's windows.
+    let originalTabbingIdentifier: String
+
+    init(_ window: NSWindow, originalTabbingIdentifier: String) {
+        self.window = window
+        self.originalTabbingIdentifier = originalTabbingIdentifier
+    }
 }
 
 /// 開いているフォルダ1つ分のウインドウ群。書類のないときの「ホーム」ウインドウと、フォルダの書類を
@@ -460,10 +467,11 @@ final class WorkspaceFolderSession: NSObject {
     }
 
     private func register(_ window: NSWindow) {
+        members.removeAll { $0.window == nil }
+        // Read before the identifier changes, so the window's own one is kept.
+        members.append(WeakWindow(window, originalTabbingIdentifier: window.tabbingIdentifier))
         window.tabbingIdentifier = tabbingIdentifier
         window.subtitle = displayName
-        members.removeAll { $0.window == nil }
-        members.append(WeakWindow(window))
         NotificationCenter.default.addObserver(self, selector: #selector(memberWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: window)
         coordinator?.membershipDidChange()
@@ -472,8 +480,18 @@ final class WorkspaceFolderSession: NSObject {
     /// Drops a member that moved to another folder. When it was the last one, the home window
     /// takes its place.
     func removeMember(_ window: NSWindow, returnsHomeAt frame: NSRect?) {
-        unregister(window)
+        // Restores the window's own identifier first, so the folder it joins saves that one
+        // rather than this folder's.
+        drop(window)
         if !isEnded, memberWindows.isEmpty { showHome(frame: frame, activates: false) }
+    }
+
+    /// Lets go of a member that stays open. It no longer groups or titles itself as this folder.
+    private func drop(_ window: NSWindow) {
+        let original = members.first { $0.window === window }?.originalTabbingIdentifier
+        unregister(window)
+        if let original { window.tabbingIdentifier = original }
+        window.subtitle = ""
     }
 
     private func unregister(_ window: NSWindow) {
@@ -517,8 +535,67 @@ final class WorkspaceFolderSession: NSObject {
     // MARK: - Root
 
     func rootDidChange(to url: URL) {
+        let previous = rootURL
         rootURL = url
         updateTitles()
+        // Choosing the same folder again only restarts its access; its members stay as they are.
+        if WorkspaceWindowCoordinator.key(for: previous) != WorkspaceWindowCoordinator.key(for: url) {
+            releaseDocumentsOutsideRoot()
+        }
+    }
+
+    /// Lets go of the documents the new root no longer contains. Left as members, they kept the
+    /// new folder's name and closed with it. They stay open and are not moved to another folder
+    /// that contains them. Untitled documents and windows without a document stay: they have no
+    /// place outside the folder.
+    private func releaseDocumentsOutsideRoot() {
+        guard !isEnded else { return }
+        let leaving = memberWindows.filter { window in
+            guard let url = (window.windowController?.document as? NSDocument)?.fileURL else { return false }
+            return !contains(documentAt: url)
+        }
+        guard !leaving.isEmpty else { return }
+        let frontFrame = tabAnchor(excluding: nil)?.frame
+        for window in leaving { drop(window) }
+
+        var handled: [NSWindow] = []
+        for window in leaving where !handled.contains(where: { $0 === window }) {
+            let tabs = window.tabbedWindows ?? [window]
+            let leavingTabs = tabs.filter { tab in leaving.contains { $0 === tab } }
+            handled += leavingTabs
+            // A group that leaves as a whole keeps its tabs and frame.
+            guard leavingTabs.count < tabs.count, let first = leavingTabs.first else { continue }
+            // Left in the folder's group, the windows would join the folder again when they become
+            // main. They move one step aside so the folder's tabs stay where they are.
+            let selected = first.tabGroup?.selectedWindow
+            // An unselected tab's own frame may differ from the one its group shows.
+            let frame = (selected ?? first).frame
+            first.tabGroup?.removeWindow(first)
+            Self.cascade(first, from: frame)
+            var previous = first
+            for next in leavingTabs.dropFirst() {
+                previous.addTabbedWindow(next, ordered: .above)
+                previous = next
+            }
+            if let selected, leavingTabs.contains(where: { $0 === selected }) {
+                first.tabGroup?.selectedWindow = selected
+            }
+        }
+
+        if memberWindows.isEmpty {
+            // One step aside, so the home window does not hide the documents that stayed open.
+            if let frontFrame { Self.cascade(homeWindow, from: frontFrame) }
+            homeWindow.makeKeyAndOrderFront(nil)
+        } else {
+            showFront(activates: true)
+        }
+    }
+
+    /// Places `window` one cascade step below and to the right of `frame`.
+    private static func cascade(_ window: NSWindow, from frame: NSRect) {
+        window.setFrame(frame, display: false)
+        let topLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        window.cascadeTopLeft(from: window.cascadeTopLeft(from: topLeft))
     }
 
     private func updateTitles() {
