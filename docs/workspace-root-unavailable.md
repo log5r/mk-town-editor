@@ -39,14 +39,14 @@
 
 ### サイドバーの表示
 
-一覧の代わりに `ContentUnavailableView` で「フォルダにアクセスできません」、理由、フォルダのパスを表示する。操作は「フォルダを選び直す…」と「再試行」の2つにした。選び直しはパネルで追加の入力が必要なので、Human Interface Guidelines に従って省略記号を付ける。パネルは前回のフォルダの親から開く。ファイル名で開く、日付ノート、タスク、作成、並び順とフィルター、バックリンク、リンクのグラフ、Wikiリンク、分割・結合、メニューのフォルダ全体の検索・置換は、利用不可の間は使えないようにした。空の一覧に基づいて「該当なし」と表示することを避けるためである。
+一覧の代わりに `ContentUnavailableView` で「フォルダにアクセスできません」、理由、フォルダのパスを表示する。操作は「フォルダを選び直す…」と「再試行」の2つにした。選び直しはパネルで追加の入力が必要なので、Human Interface Guidelines に従って省略記号を付ける。パネルは前回のフォルダの親から開く。選び直したフォルダは同じウインドウのルートになる（`WorkspaceWindowCoordinator.reselect`）。同じフォルダを選ぶとアクセスを取り直し、別のウインドウで開いているフォルダを選ぶとそのウインドウを前面に出す。ストアはフォルダごとに分かれているため、利用不可の状態はそのフォルダのウインドウだけに表示する。ファイル名で開く、日付ノート、タスク、作成、並び順とフィルター、バックリンク、リンクのグラフ、Wikiリンク、分割・結合、メニューのフォルダ全体の検索・置換は、利用不可の間は使えないようにした。空の一覧に基づいて「該当なし」と表示することを避けるためである。
 
 ### 古いブックマーク
 
-ブックマークの扱いは `WorkspaceStore.restoreBookmark` にまとめた。
+ブックマークの解決は `WorkspaceStore.restoreBookmark` にまとめた。2026-12-08（Issue #157）以降は、フォルダごとにウインドウとストアを分けたため、最近使ったフォルダのブックマークを `WorkspaceFolderLibrary` が保存し、`WorkspaceWindowCoordinator.openRecent` が次の規則で開く（`WorkspaceFolderLibrary.resolve`・`refreshBookmark`）。`WorkspaceStore` は起動時にブックマークを開かない。旧版の `workspaceFolderBookmark` は最近使ったフォルダの先頭に引き継ぐ。詳細は [フォルダを独立したウインドウで開く](folder-windows.md#最近使ったフォルダと最後の書類) を参照。
 
 - 解決でき、古くない: そのまま開く。
-- 解決でき、古い（フォルダの移動・名前変更など）: 解決先を開く。フォルダが存在すれば、アクセスを開始した後にブックマークを作り直して保存する。
+- 解決でき、古い（フォルダの移動・名前変更など）: 解決先を開く。フォルダが存在すれば、アクセスを開始した後にブックマークを作り直して保存する。最近使ったフォルダの項目は移動先のパスに置き換え、最後の書類の記録を残す。
 - 解決できない（削除・取り外し）: ブックマークに記録されたパス（`URL.resourceValues(forKeys:fromBookmarkData:)` の `.pathKey`）を開き、利用不可の状態を表示する。元のブックマークは書き換えない。作り直すとセキュリティスコープ付きの情報を失い、ディスクが戻った次回の起動で解決できなくなる。
 
 フォルダを移動すると、解決結果は移動先を指し、`bookmarkDataIsStale` が `true` になる。削除すると解決はエラー（Cocoa 4）になるが、記録されたパスは取り出せる。どちらも2026-10-08に確認した。
@@ -57,9 +57,14 @@
 
 - 存在しないルート、ファイル、`chmod 000` のフォルダで `scan` が理由付きのエラーを投げること。読めないサブフォルダはエラーにせず、空のフォルダとして数えること。
 - 権限を失ったルートと削除したルートで、ストアが `rootURL` を保持したまま利用不可の状態になり、一覧を空にすること。読めるようになった後の更新で状態が消え、一覧が戻ること。
-- 移動したフォルダの古いブックマークで、移動先を開き、作り直したブックマークが古くないこと。
-- 削除したフォルダのブックマークで、記録されたパスを利用不可として開き、ブックマークを残すこと。フォルダを作り直すと一覧に戻ること。
 - フォルダ全体の検索と添付ファイルの確認が、空の結果ではなくエラーを返すこと。
+
+ブックマークの扱いは `WorkspaceWindowCoordinatorTests` と `WorkspaceFolderLibraryTests` で確認する。
+
+- 移動したフォルダの古いブックマークで、移動先を開き、作り直したブックマークが古くないこと（`testStaleRecentFolderOpensTheMovedFolderAndRefreshesItsBookmark`）。
+- 削除したフォルダのブックマークで、記録されたパスを利用不可として開き、ブックマークを残すこと。フォルダを作り直すと一覧に戻ること（`testRecentFolderThatWasDeletedOpensUnavailableAndKeepsItsBookmark`）。
+- 選び直したフォルダが同じウインドウのルートになること（`testReselectingAFolderRekeysTheSession`、`testReselectingTheSameFolderRestartsAccess`）。
+- 旧版のブックマークを、移動・削除の場合も含めて引き継ぐこと（`testLegacyBookmarkOfMovedFolderIsMigratedWithRefreshedBookmark`、`testLegacyBookmarkOfDeletedFolderKeepsPathAndBookmarkBytes`）。
 
 サンドボックスの権限失効は単体テストで再現できないため、`chmod 000` による権限エラーで代替している。
 

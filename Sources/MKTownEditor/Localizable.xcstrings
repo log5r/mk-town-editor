@@ -15046,6 +15046,76 @@
           }
         }
       }
+    },
+    "最近使ったフォルダ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recent Folders"
+          }
+        }
+      }
+    },
+    "メニューを消去" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear Menu"
+          }
+        }
+      }
+    },
+    "フォルダを閉じる" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Folder"
+          }
+        }
+      }
+    },
+    "フォルダ未選択" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Folder Selected"
+          }
+        }
+      }
+    },
+    "フォルダを新しいウインドウで開く" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open a folder in a new window"
+          }
+        }
+      }
+    },
+    "書類を選択" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select a Document"
+          }
+        }
+      }
+    },
+    "サイドバーで書類を選ぶか、新しいMarkdown書類を作成します。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a document in the sidebar or create a new Markdown document."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

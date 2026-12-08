@@ -117,6 +117,10 @@ private struct ReplaceWorkspaceActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+private struct CloseFolderActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 private struct OpenEncodingImportActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -263,6 +267,11 @@ extension FocusedValues {
         get { self[ReplaceWorkspaceActionKey.self] }
         set { self[ReplaceWorkspaceActionKey.self] = newValue }
     }
+    /// 操作中のウインドウが属するフォルダを閉じる。フォルダに属さないウインドウでは `nil`。
+    var closeFolderAction: (() -> Void)? {
+        get { self[CloseFolderActionKey.self] }
+        set { self[CloseFolderActionKey.self] = newValue }
+    }
     var openEncodingImportAction: (() -> Void)? {
         get { self[OpenEncodingImportActionKey.self] }
         set { self[OpenEncodingImportActionKey.self] = newValue }
@@ -311,8 +320,14 @@ struct MarkdownCommands: Commands {
     @FocusedValue(\.previewSearchActions) private var previewSearchActions
     @FocusedValue(\.previewUpdateActions) private var previewUpdateActions
     @FocusedValue(\.sourceSplitActions) private var sourceSplitActions
+    /// 操作中のウインドウのフォルダ。フォルダごとにストアが分かれるため、メニューはこれに向ける。
+    @FocusedObject private var workspaceStore: WorkspaceStore?
     @ObservedObject var settingsStore: EditorSettingsStore
-    @ObservedObject var workspaceStore: WorkspaceStore
+    let coordinator: WorkspaceWindowCoordinator?
+
+    private var isWorkspaceReadable: Bool {
+        workspaceStore?.rootURL != nil && workspaceStore?.isRootUnavailable != true
+    }
 
     // CommandsBuilder accepts at most ten direct children per block.
     var body: some Commands {
@@ -382,18 +397,19 @@ struct MarkdownCommands: Commands {
             .disabled(focusModeActions == nil)
         }
         CommandMenu("ワークスペース") {
-            Button("フォルダを開く…") { workspaceStore.chooseFolder() }
-                .keyboardShortcut("o", modifiers: [.command, .option])
+            // ⌥⌘O belongs to the same command in the File menu; a shortcut can have only one item.
+            Button("フォルダを開く…") { coordinator?.chooseFolder() }
+                .disabled(coordinator == nil)
             Button("ファイル名で開く…") { openQuickFileAction?() }
                 .keyboardShortcut("p", modifiers: [.command, .option])
-                .disabled(openQuickFileAction == nil || workspaceStore.rootURL == nil || workspaceStore.isRootUnavailable)
+                .disabled(openQuickFileAction == nil || !isWorkspaceReadable)
             Button("フォルダ全体を検索…") { searchWorkspaceAction?() }
                 .keyboardShortcut("f", modifiers: [.command, .option, .shift])
-                .disabled(searchWorkspaceAction == nil || workspaceStore.rootURL == nil || workspaceStore.isRootUnavailable)
+                .disabled(searchWorkspaceAction == nil || !isWorkspaceReadable)
             Button("複数ファイルを置換…") { replaceWorkspaceAction?() }
-                .disabled(replaceWorkspaceAction == nil || workspaceStore.rootURL == nil || workspaceStore.isRootUnavailable)
-            Button("ファイル一覧を更新") { workspaceStore.refresh(force: true) }
-                .disabled(workspaceStore.rootURL == nil)
+                .disabled(replaceWorkspaceAction == nil || !isWorkspaceReadable)
+            Button("ファイル一覧を更新") { workspaceStore?.refresh(force: true) }
+                .disabled(workspaceStore?.rootURL == nil)
         }
         CommandMenu("文字コード") {
             Button("別の文字コードで読み直す…") { textFormatActions?.reopen?() }

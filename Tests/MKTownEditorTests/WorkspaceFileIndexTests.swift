@@ -257,64 +257,9 @@ final class WorkspaceFileIndexTests: XCTestCase {
         XCTAssertEqual(store.nodes.map(\.name), ["b.md"])
     }
 
-    func testStaleBookmarkOfMovedFolderOpensItAndIsSavedAgain() async throws {
-        let manager = FileManager.default
-        let base = URL(fileURLWithPath: "/private/tmp/workspace-bookmark-\(UUID().uuidString)")
-        defer { try? manager.removeItem(at: base) }
-        let original = base.appendingPathComponent("original")
-        let moved = base.appendingPathComponent("moved")
-        try manager.createDirectory(at: original, withIntermediateDirectories: true)
-        try "body".write(to: original.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
-        let bookmark = try original.bookmarkData(options: [], includingResourceValuesForKeys: nil,
-                                                 relativeTo: nil)
-        try manager.moveItem(at: original, to: moved)
-        let restored = try XCTUnwrap(WorkspaceStore.restoreBookmark(bookmark))
-        XCTAssertTrue(restored.isStale, "moving the folder must make the bookmark stale")
-
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
-        defaults.set(bookmark, forKey: "workspaceFolderBookmark")
-        let store = WorkspaceStore(defaults: defaults)
-        XCTAssertEqual(store.rootURL?.path, moved.resolvingSymlinksInPath().standardizedFileURL.path)
-        XCTAssertNil(store.errorMessage)
-        let saved = try XCTUnwrap(defaults.data(forKey: "workspaceFolderBookmark"))
-        XCTAssertNotEqual(saved, bookmark)
-        let refreshed = try XCTUnwrap(WorkspaceStore.restoreBookmark(saved))
-        XCTAssertFalse(refreshed.isStale)
-        XCTAssertEqual(refreshed.url.resolvingSymlinksInPath().standardizedFileURL.path,
-                       moved.resolvingSymlinksInPath().standardizedFileURL.path)
-        for _ in 0..<200 where store.nodes.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(store.nodes.map(\.name), ["note.md"])
-    }
-
-    func testBookmarkOfDeletedFolderShowsUnavailableRootInsteadOfDiscardingIt() async throws {
-        let manager = FileManager.default
-        let base = URL(fileURLWithPath: "/private/tmp/workspace-bookmark-\(UUID().uuidString)")
-        defer { try? manager.removeItem(at: base) }
-        let folder = base.appendingPathComponent("removed")
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        let bookmark = try folder.bookmarkData(options: [], includingResourceValuesForKeys: nil,
-                                               relativeTo: nil)
-        try manager.removeItem(at: folder)
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
-        defaults.set(bookmark, forKey: "workspaceFolderBookmark")
-
-        let store = WorkspaceStore(defaults: defaults)
-        XCTAssertEqual(store.rootURL?.lastPathComponent, "removed")
-        XCTAssertEqual(store.rootURL?.deletingLastPathComponent().resolvingSymlinksInPath().path,
-                       base.resolvingSymlinksInPath().path)
-        for _ in 0..<300 where !store.isRootUnavailable { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(store.rootUnavailableError?.reason, .missing)
-        XCTAssertTrue(store.nodes.isEmpty)
-        XCTAssertEqual(defaults.data(forKey: "workspaceFolderBookmark"), bookmark,
-                       "the bookmark is kept so the folder can be restored when it comes back")
-
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        try "body".write(to: folder.appendingPathComponent("back.md"), atomically: true, encoding: .utf8)
-        store.refreshIfRootUnavailable()
-        for _ in 0..<300 where store.nodes.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertNil(store.rootUnavailableError)
-        XCTAssertEqual(store.nodes.map(\.name), ["back.md"])
-    }
+    // Restoring saved folders moved to the recent folders; see
+    // WorkspaceWindowCoordinatorTests.testStaleRecentFolderOpensTheMovedFolderAndRefreshesItsBookmark
+    // and testRecentFolderThatWasDeletedOpensUnavailableAndKeepsItsBookmark.
 
     func testScanContinuesPastFormerTenThousandEntryLimit() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
