@@ -34,7 +34,7 @@ macOS版では、フォルダごとに専用のウインドウを開く（Issue 
 書類は従来どおり `DocumentGroup` の `NSDocument` として開き、フォルダのウインドウはAppKitの標準のウインドウタブ（`addTabbedWindow(_:ordered:)`）でまとめる。自動保存、Undo、保存確認、バージョンの扱いはAppKitの書類管理に任せたままにできる。書類ごとに別のウインドウなので、タブを切り替えても未保存の本文、Undo履歴、カーソル位置はそれぞれのウインドウに残る。
 
 - フォルダのウインドウからフォルダ内の書類を開くと、`openDocument(withContentsOf:display: false)` と `makeWindowControllers()` でウインドウを作り、セッションに加える（`attach`）。最初の書類はホームウインドウの位置と大きさを引き継ぎ、ホームウインドウを隠す。2つ目以降は前面のタブグループに加えて選択する。
-- 単独のウインドウや別のフォルダで開いている書類を開いた場合は、そのウインドウをこのフォルダのタブに移す。元のフォルダに書類が残らなければ、元のフォルダはホームウインドウに戻る。
+- 単独のウインドウや別のフォルダで開いている書類を開いた場合は、そのウインドウをこのフォルダのタブに移す。元のフォルダに書類が残らなければ、元のフォルダはホームウインドウに戻る。移したウインドウが元のフォルダのタブだった場合は、元のタブグループからも外す。このフォルダに書類があれば `addTabbedWindow` がタブを移し、書類がなければ（最初の書類）`NSWindowTabGroup.removeWindow(_:)` で外してから単独で表示する。
 - ⌘O、Finder、CLIでファイルとして開いた書類は、フォルダ内のファイルでも単独のウインドウで開く。開き方で所属が変わると、利用者が予測できないためである。
 - 自動のタブ化と「すべてのウインドウを結合」で、同じフォルダのウインドウだけがまとまるよう、セッションごとに `tabbingIdentifier` を設定する。
 
@@ -97,6 +97,7 @@ CLIへの「opened」は、フォルダの最初のウインドウを表示し�
 
 macOS 27.0.1、Xcode 27.2で、アプリ内の試作と実機の操作で確認した（2026-12-08）。仕様として文書化されたものではなく、観察結果である。
 
+- `NSWindowTabGroup.removeWindow(_:)` は、選択していないタブも選択中のタブも外す。外したウインドウは単独で表示され、残ったタブの枠は変わらない。`tabbingIdentifier` が同じままでも、表示し直したときに元のグループへ自動では戻らなかった（システムの「タブで開く」設定が既定の場合）。グループのタブに `setFrame` しても、そのウインドウの枠だけが変わり、ほかのタブは動かなかった。
 - `addTabbedWindow` は、`openDocument(withContentsOf:display: false)` と `makeWindowControllers()` で開いたDocumentGroupのウインドウをタブにまとめる。`tabbingIdentifier` が異なるウインドウもまとめ、別のグループのウインドウは移動する。独自に設定した `tabbingIdentifier` は保たれる。
 - タブの切り替え、`orderOut`、最小化では `onAppear`・`onDisappear` が呼ばれない。非表示のタブも登録が残り、本文、Undo、カーソル位置を保つ。実際に閉じた場合は、`willCloseNotification` が `onDisappear` より先に届く。
 - タイトルバーの赤いボタンは、グループのすべてのタブを閉じる（選択していないタブが先）。⌘W、`performClose`、タブの×は1つのタブを閉じる。
@@ -117,6 +118,7 @@ macOS 27.0.1、Xcode 27.2で、アプリ内の試作と実機の操作で確認�
 - 閉じたウインドウの `tabGroup` は `nil` である。閉じる処理の中ではタブグループを使わず、赤いボタンかどうかはイベントから判断する。
 - SwiftUIは `showWindows()` の後で書類ウインドウの枠を調整する。フォルダの書類は `showWindows()` を呼ばず、`attach` で枠を設定してから `makeKeyAndOrderFront` で表示する。
 - **ツリーの選択が開いた書類に残る。** ツリーから書類を開くと、新しいタブが開いた後も元のタブのツリーがその書類を選んだままだった。開いた後に選択を解除し、元のタブに戻ったときにはそのタブの書類を示すようにした。
+- **重なり合うフォルダの最初の書類が元のフォルダに戻る。** フォルダAのウインドウでタブになっている書類を、Aの下位フォルダBの最初の書類として開くと、以前はセッションの所属だけを移し、ウインドウはAのタブグループに残っていた。ホームウインドウが表示されていない場合（前回の書類を開くとき）も同じだった。そのウインドウがメインになると、タブグループに従ってAに戻り、Bには書類がなくなった（PR #159 のCodexのレビュー）。所属を移すときは、AppKitのタブグループも合わせて移す。
 - **「+」のタブがフォルダに加わらない。** `didBecomeMainNotification` の時点ではタブグループに入っていないため、次にメインになるまでフォルダのメンバーにならなかった。同じ処理を現在の処理の後にもう一度行う。サイドバーの表示も同じ理由で設定し直す。
 - **「フォルダを閉じる」が止まる。** 別のウインドウに自動修正の候補が出ていると、編集していない書類の `canClose` が応答せず、次のクリックまで閉じなかった。編集していない書類は確認せずに閉じる。
 - Foundationの `resolvingSymlinksInPath` は、存在するパスに限り先頭の `/private` を取り除く。`/tmp` や `/var` の下のフォルダでは、正規化したルートとファイルのパスが一致しない場合がある（残る制約を参照）。
@@ -128,7 +130,7 @@ macOS 27.0.1、Xcode 27.2で、アプリ内の試作と実機の操作で確認�
 `WorkspaceWindowCoordinatorTests` は `Dependencies` を差し替え、実際の `NSWindow` と `NSDocument` で次を確認する。
 
 - 同じフォルダを開き直すとセッションとウインドウを再利用する（`testOpeningTheSameFolderAgainReusesItsSessionAndWindow`）。2つのフォルダのファイルが分かれ、片方を閉じても他方の監視が続く（`testTwoFoldersKeepSeparateFilesAndEndingOneLeavesTheOtherMonitoring`）。フォルダを開くだけではファイルを作らない（`testOpeningAFolderWritesNothingIntoIt`）。
-- フォルダの書類はタブになり、それ以外は単独のまま（`testDocumentsOfTheFolderBecomeTabsAndOthersStayStandalone`）。別のフォルダの書類は移動し、元のフォルダはホームウインドウに戻る（`testDocumentFromAnotherFolderMovesAndLeavesItsHomeWindow`）。タブグループに加わったウインドウをメンバーにする（`testWindowJoiningAFolderTabGroupIsAdopted`、`testTabThatBecomesMainBeforeJoiningTheGroupIsAdopted`）。
+- フォルダの書類はタブになり、それ以外は単独のまま（`testDocumentsOfTheFolderBecomeTabsAndOthersStayStandalone`）。別のフォルダの書類は移動し、元のフォルダはホームウインドウに戻る（`testDocumentFromAnotherFolderMovesAndLeavesItsHomeWindow`）。別のフォルダのタブだった書類は、移動先の最初の書類になる場合も、前回の書類として開く場合も、移動先にタブがある場合も、元のタブグループから外れ、メインになっても元のフォルダに戻らない（`testFirstDocumentTakenFromAnotherFoldersTabsLeavesItsTabGroup`、`testLastDocumentTakenFromAnotherFoldersTabsLeavesItsTabGroup`、`testDocumentTakenFromAnotherFoldersTabsJoinsTheFolderTabs`）。タブグループに加わったウインドウをメンバーにする（`testWindowJoiningAFolderTabGroupIsAdopted`、`testTabThatBecomesMainBeforeJoiningTheGroupIsAdopted`）。
 - 閉じたウインドウを生かし続けない（`testFolderResolverDoesNotKeepAClosedWindowAlive`）。
 - 最後の書類を閉じると同じ枠でホームウインドウに戻る（`testClosingTheLastDocumentReturnsToTheHomeWindowAtItsFrame`）。赤いボタンでフォルダを終える（`testRedCloseButtonClosingTheTabGroupEndsTheFolder`）。フォルダを閉じる操作（`testCloseFolderClosesItsDocumentsAndEndsTheSession`、`testCloseFolderAsksOnlyEditedDocumentsAndShowsThemFirst`、`testCancellingAnyConfirmationClosesNothingAndAgreeingClosesEverything`、`testClosingTheFolderEndsASheetLeftOnItsHomeWindow`）。確認の表示中に重ねて閉じても1回しか確認せず、取り消した後は閉じ直せること、確認の表示中にフォルダが終わると待っている処理も終わること（`testCloseFolderWhileAConfirmationIsUpAsksOnceAndCanBeRetriedAfterCancelling`、`testEndingTheFolderWhileAConfirmationIsUpFinishesTheWaitingClose`）。確認中に加わった書類、確認を省いた後で編集された書類、保存した後で再び編集された書類も確認し、「保存しない」に同意した書類は1回だけ確認すること（`testDocumentJoiningWhileAnotherIsAskedIsAskedToo`、`testUnchangedDocumentEditedWhileAnotherIsAskedIsAskedToo`、`testDocumentEditedAgainAfterSavingIsAskedAgain`、`testDocumentThatAgreedToDiscardItsChangesIsAskedOnce`）。表示中のパネルがあるときに2つ目を開かない（`testChoosingAFolderWhileItsPanelIsUpOpensNoSecondPanel`）。
 - 最後の書類の再表示と削除時のホームウインドウ（`testLastDocumentIsReopenedAndADeletedOneFallsBackToTheHomeWindow`）、最近使ったフォルダの順序・選び直し・移動・削除・メニュー名（`testRecentFoldersFollowTheOrderOfOpening`、`testReselectingAFolderRekeysTheSession`、`testReselectingTheSameFolderRestartsAccess`、`testStaleRecentFolderOpensTheMovedFolderAndRefreshesItsBookmark`、`testRecentFolderThatWasDeletedOpensUnavailableAndKeepsItsBookmark`、`testRecentFolderMenuTitlesTellSameNamedFoldersApart`）。

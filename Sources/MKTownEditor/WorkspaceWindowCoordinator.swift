@@ -431,8 +431,12 @@ final class WorkspaceFolderSession: NSObject {
                 if !(anchor.tabbedWindows ?? []).contains(where: { $0 === window }) {
                     anchor.addTabbedWindow(window, ordered: .above)
                 }
-            } else if let homeFrame {
-                window.setFrame(homeFrame, display: false)
+            } else {
+                // The window may still be a tab of the folder it leaves: `detach` only drops the
+                // membership. Left in that group, the window would follow the group back to the
+                // other folder the next time it becomes main.
+                if window.tabbedWindows != nil { window.tabGroup?.removeWindow(window) }
+                if let homeFrame { window.setFrame(homeFrame, display: false) }
             }
             register(window)
         }

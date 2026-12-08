@@ -265,6 +265,106 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
         XCTAssertFalse(outer.isEnded)
     }
 
+    /// A folder `outer` with y.md and sub/x.md open as tabs of one window, and its subfolder.
+    private func overlappingFolders(_ harness: Harness, _ coordinator: WorkspaceWindowCoordinator, name: String)
+        async throws -> (outer: WorkspaceFolderSession, sub: URL, x: URL, y: NSWindow, xWindow: NSWindow) {
+        let root = try folder(name)
+        let sub = root.appendingPathComponent("sub")
+        let y = try write("# y", to: root.appendingPathComponent("y.md"))
+        let x = try write("# x", to: sub.appendingPathComponent("x.md"))
+        let outer = coordinator.openFolder(at: root)
+        await outer.openingTask?.value
+        try await coordinator.openDocument(at: y, from: outer)
+        try await coordinator.openDocument(at: x, from: outer)
+        let yWindow = try window(of: y, in: harness), xWindow = try window(of: x, in: harness)
+        yWindow.tabGroup?.selectedWindow = yWindow
+        XCTAssertTrue(yWindow.tabbedWindows?.contains(xWindow) == true, "x and y start as tabs of one window")
+        return (outer, sub, x, yWindow, xWindow)
+    }
+
+    /// Simulates the window becoming main, which makes a window follow the folder of its tab group.
+    private func becomeMain(_ window: NSWindow) async throws {
+        NotificationCenter.default.post(name: NSWindow.didBecomeMainNotification, object: window)
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// A tab of another folder's window that becomes the first document of an overlapping folder
+    /// leaves that tab group. Before, only the membership moved, the window stayed a tab of the
+    /// other folder and went back to it when it became main (Codex review on PR #159).
+    func testFirstDocumentTakenFromAnotherFoldersTabsLeavesItsTabGroup() async throws {
+        let harness = Harness()
+        let coordinator = try makeCoordinator(harness)
+        let (outer, sub, x, y, xWindow) = try await overlappingFolders(harness, coordinator, name: "tabs-to-first")
+        let yFrame = y.frame
+        let inner = coordinator.openFolder(at: sub)
+        await inner.openingTask?.value
+        XCTAssertTrue(inner.homeWindow.isVisible)
+
+        try await coordinator.openDocument(at: x, from: inner)
+        XCTAssertTrue(inner.contains(xWindow))
+        XCTAssertFalse(outer.contains(xWindow))
+        XCTAssertFalse(y.tabbedWindows?.contains(xWindow) == true, "x left the other folder's tabs")
+        XCTAssertFalse(xWindow.tabbedWindows?.contains(y) == true)
+        XCTAssertTrue(xWindow.isVisible)
+        XCTAssertFalse(inner.homeWindow.isVisible)
+        XCTAssertTrue(outer.contains(y))
+        XCTAssertEqual(y.frame, yFrame, "the tabs left behind do not move")
+
+        try await becomeMain(xWindow)
+        XCTAssertTrue(inner.contains(xWindow), "the window does not follow its old tab group back")
+        XCTAssertFalse(outer.contains(xWindow))
+        try await becomeMain(y)
+        XCTAssertTrue(outer.contains(y))
+        XCTAssertFalse(outer.contains(xWindow))
+    }
+
+    /// The same when the folder's home window is not shown: a folder opened with its last
+    /// document takes that document as its first one before showing the home window.
+    func testLastDocumentTakenFromAnotherFoldersTabsLeavesItsTabGroup() async throws {
+        let harness = Harness()
+        let coordinator = try makeCoordinator(harness)
+        let (outer, sub, x, y, xWindow) = try await overlappingFolders(harness, coordinator, name: "tabs-to-last")
+        try coordinator.library.record(sub)
+        coordinator.library.setLastDocument(x, for: sub)
+        XCTAssertNotNil(coordinator.library.lastDocumentURL(for: sub))
+
+        let inner = coordinator.openFolder(at: sub)
+        await inner.openingTask?.value
+        XCTAssertTrue(inner.contains(xWindow))
+        XCTAssertFalse(outer.contains(xWindow))
+        XCTAssertFalse(y.tabbedWindows?.contains(xWindow) == true)
+        XCTAssertTrue(xWindow.isVisible)
+        XCTAssertFalse(inner.homeWindow.isVisible)
+
+        try await becomeMain(xWindow)
+        XCTAssertTrue(inner.contains(xWindow))
+        XCTAssertFalse(outer.contains(xWindow))
+    }
+
+    /// A tab of another folder's window that joins a folder with documents moves to that
+    /// folder's tab group and leaves the other one.
+    func testDocumentTakenFromAnotherFoldersTabsJoinsTheFolderTabs() async throws {
+        let harness = Harness()
+        let coordinator = try makeCoordinator(harness)
+        let (outer, sub, x, y, xWindow) = try await overlappingFolders(harness, coordinator, name: "tabs-to-tabs")
+        let w = try write("# w", to: sub.appendingPathComponent("w.md"))
+        let inner = coordinator.openFolder(at: sub)
+        await inner.openingTask?.value
+        try await coordinator.openDocument(at: w, from: inner)
+        let wWindow = try window(of: w, in: harness)
+
+        try await coordinator.openDocument(at: x, from: inner)
+        XCTAssertTrue(inner.contains(xWindow))
+        XCTAssertFalse(outer.contains(xWindow))
+        XCTAssertTrue(wWindow.tabbedWindows?.contains(xWindow) == true, "x joins the folder's tabs")
+        XCTAssertFalse(y.tabbedWindows?.contains(xWindow) == true)
+        XCTAssertTrue(xWindow.tabGroup?.selectedWindow === xWindow)
+
+        try await becomeMain(xWindow)
+        XCTAssertTrue(inner.contains(xWindow))
+        XCTAssertTrue(outer.contains(y))
+    }
+
     func testWindowJoiningAFolderTabGroupIsAdopted() async throws {
         let harness = Harness()
         let coordinator = try makeCoordinator(harness)
