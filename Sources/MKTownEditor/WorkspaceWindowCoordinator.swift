@@ -527,7 +527,9 @@ final class WorkspaceFolderSession: NSObject {
 
     /// Closes the folder's documents after the standard save confirmation. Every document that
     /// needs one is asked first, and nothing closes until all of them agree: cancelling any of
-    /// them leaves the folder exactly as it was.
+    /// them leaves the folder exactly as it was. A document that joins the folder or is edited
+    /// while another one is asked is asked too, even if it agreed earlier and saved; one that
+    /// agreed to discard its changes is not asked again.
     ///
     /// Only one close runs at a time. A call made while another is still asking returns `false`
     /// at once and changes nothing; the running one decides. Returns `true` when the folder has
@@ -538,9 +540,12 @@ final class WorkspaceFolderSession: NSObject {
         guard !isClosingFolder else { return false }
         isClosingFolder = true
         defer { isClosingFolder = false }
-        for window in memberWindows {
-            guard contains(window), let document = window.windowController?.document as? NSDocument,
-                  Self.needsCloseConfirmation(document) else { continue }
+        // Ask until no member needs it. While a confirmation is up the user can edit any document
+        // and documents can join the folder, so the members are read again after every answer.
+        // A document that agreed but still has changes agreed to discard them and is not asked
+        // again.
+        var discarded: [NSDocument] = []
+        while let (window, document) = nextDocumentToConfirm(excluding: discarded) {
             if document.isDocumentEdited {
                 // Show the document whose confirmation sheet appears.
                 window.tabGroup?.selectedWindow = window
@@ -550,8 +555,9 @@ final class WorkspaceFolderSession: NSObject {
             // The red button or the home window may have ended the folder while the sheet was up.
             if isEnded { return true }
             guard canClose else { return false }
+            if Self.needsCloseConfirmation(document) { discarded.append(document) }
         }
-        // A document edited again after it agreed closes without a second question.
+        // No suspension from the check above to here: every member is unchanged or discarded.
         for window in memberWindows where contains(window) {
             if let document = window.windowController?.document as? NSDocument {
                 document.close()
@@ -561,6 +567,17 @@ final class WorkspaceFolderSession: NSObject {
         }
         end()
         return true
+    }
+
+    /// The first member document that has changes and has not agreed to discard them.
+    private func nextDocumentToConfirm(excluding discarded: [NSDocument]) -> (NSWindow, NSDocument)? {
+        for window in memberWindows {
+            guard let document = window.windowController?.document as? NSDocument,
+                  Self.needsCloseConfirmation(document),
+                  !discarded.contains(where: { $0 === document }) else { continue }
+            return (window, document)
+        }
+        return nil
     }
 
     /// A document without changes is never asked. Asking one anyway gave no answer while another

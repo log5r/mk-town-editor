@@ -39,6 +39,8 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
     /// Holds `canClose` until the test answers. Like AppKit, it does not retain the delegate.
     final class DeferredCloseDocument: NSDocument {
         private(set) var askCount = 0
+        /// Agreeing then stands for Save: the changes are gone. Otherwise for Don't Save.
+        var clearsChangesWhenAgreeing = false
         private weak var delegate: AnyObject?
         private var selector: Selector?
 
@@ -55,6 +57,7 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
             guard let delegate, let selector else { return false }
             self.delegate = nil
             self.selector = nil
+            if shouldClose, clearsChangesWhenAgreeing { updateChangeCount(.changeCleared) }
             typealias Answer = @convention(c) (AnyObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
             unsafeBitCast(delegate.method(for: selector), to: Answer.self)(delegate, selector, self, shouldClose, nil)
             return true
@@ -533,6 +536,132 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
         XCTAssertTrue(session.isEnded)
         XCTAssertTrue(document.windowControllers.isEmpty)
         XCTAssertEqual(ended, 1)
+    }
+
+    /// A folder of `DeferredCloseDocument`s opened in the given order, as tabs of one window.
+    private func deferredFolder(_ name: String, documents names: [String]) async throws
+        -> (WorkspaceWindowCoordinator, WorkspaceFolderSession, [String: DeferredCloseDocument], Harness) {
+        let harness = Harness()
+        harness.makeDocument = { DeferredCloseDocument() }
+        let coordinator = try makeCoordinator(harness)
+        let root = try folder(name)
+        let session = coordinator.openFolder(at: root)
+        var documents: [String: DeferredCloseDocument] = [:]
+        for name in names {
+            let url = try write(name, to: root.appendingPathComponent("\(name).md"))
+            try await coordinator.openDocument(at: url, from: session)
+            documents[name] = try XCTUnwrap(harness.documents[WorkspaceWindowCoordinator.key(for: url)]
+                as? DeferredCloseDocument)
+        }
+        return (coordinator, session, documents, harness)
+    }
+
+    /// An edited document that joins the folder while another one is asked is asked too, and
+    /// cancelling it closes nothing. Before, the documents were closed from a list read after the
+    /// confirmations, so it closed without a question (Codex review on PR #159).
+    func testDocumentJoiningWhileAnotherIsAskedIsAskedToo() async throws {
+        let (coordinator, session, documents, _) = try await deferredFolder("join-during-close", documents: ["a"])
+        let a = try XCTUnwrap(documents["a"])
+        a.clearsChangesWhenAgreeing = true
+        a.updateChangeCount(.changeDone)
+
+        var result: Bool?
+        Task { result = await session.closeFolder() }
+        try await waitUntil { a.askCount == 1 }
+        let url = try write("b", to: session.rootURL.appendingPathComponent("b.md"))
+        try await coordinator.openDocument(at: url, from: session)
+        let b = try XCTUnwrap(session.memberWindows.compactMap { $0.windowController?.document as? DeferredCloseDocument }
+            .first { $0 !== a })
+        b.updateChangeCount(.changeDone)
+
+        XCTAssertTrue(a.answer(true))
+        try await waitUntil { b.askCount == 1 || result != nil }
+        XCTAssertEqual(b.askCount, 1, "the document that joined is asked")
+        XCTAssertNil(result)
+        XCTAssertTrue(b.answer(false))
+        try await waitUntil { result != nil }
+        XCTAssertEqual(result, false)
+        XCTAssertFalse(session.isEnded)
+        XCTAssertFalse(a.windowControllers.isEmpty, "cancelling closes nothing")
+        XCTAssertFalse(b.windowControllers.isEmpty)
+
+        var retry: Bool?
+        Task { retry = await session.closeFolder() }
+        try await waitUntil { b.askCount == 2 || retry != nil }
+        XCTAssertEqual(a.askCount, 1, "the saved document has nothing to confirm")
+        XCTAssertTrue(b.answer(true))
+        try await waitUntil { retry != nil }
+        XCTAssertEqual(retry, true)
+        XCTAssertTrue(session.isEnded)
+        XCTAssertTrue(a.windowControllers.isEmpty && b.windowControllers.isEmpty)
+    }
+
+    /// A document that had nothing to confirm when it was passed is asked if it is edited while
+    /// another one is asked.
+    func testUnchangedDocumentEditedWhileAnotherIsAskedIsAskedToo() async throws {
+        let (_, session, documents, _) = try await deferredFolder("edit-during-close", documents: ["b", "a"])
+        let a = try XCTUnwrap(documents["a"]), b = try XCTUnwrap(documents["b"])
+        a.clearsChangesWhenAgreeing = true
+        b.clearsChangesWhenAgreeing = true
+        a.updateChangeCount(.changeDone)
+
+        var result: Bool?
+        Task { result = await session.closeFolder() }
+        try await waitUntil { a.askCount == 1 }
+        XCTAssertEqual(b.askCount, 0, "b comes first and had no changes")
+        b.updateChangeCount(.changeDone)
+        XCTAssertTrue(a.answer(true))
+        try await waitUntil { b.askCount == 1 || result != nil }
+        XCTAssertEqual(b.askCount, 1, "the document edited meanwhile is asked")
+        XCTAssertTrue(b.answer(true))
+        try await waitUntil { result != nil }
+        XCTAssertEqual(result, true)
+        XCTAssertTrue(session.isEnded)
+    }
+
+    /// A document that saved when it agreed is asked again if it is edited while another one is
+    /// asked; closing it would lose the new changes.
+    func testDocumentEditedAgainAfterSavingIsAskedAgain() async throws {
+        let (_, session, documents, _) = try await deferredFolder("save-then-edit", documents: ["a", "b"])
+        let a = try XCTUnwrap(documents["a"]), b = try XCTUnwrap(documents["b"])
+        for document in [a, b] {
+            document.clearsChangesWhenAgreeing = true
+            document.updateChangeCount(.changeDone)
+        }
+
+        var result: Bool?
+        Task { result = await session.closeFolder() }
+        try await waitUntil { a.askCount == 1 }
+        XCTAssertTrue(a.answer(true))
+        try await waitUntil { b.askCount == 1 }
+        a.updateChangeCount(.changeDone)
+        XCTAssertTrue(b.answer(true))
+        try await waitUntil { a.askCount == 2 || result != nil }
+        XCTAssertEqual(a.askCount, 2, "the new changes are confirmed")
+        XCTAssertNil(result)
+        XCTAssertTrue(a.answer(true))
+        try await waitUntil { result != nil }
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(b.askCount, 1)
+        XCTAssertTrue(session.isEnded)
+    }
+
+    /// A document that agreed to close with its changes (Don't Save) is asked once, even though
+    /// it still has changes, and the folder closes.
+    func testDocumentThatAgreedToDiscardItsChangesIsAskedOnce() async throws {
+        let (_, session, documents, _) = try await deferredFolder("discard", documents: ["a"])
+        let a = try XCTUnwrap(documents["a"])
+        a.updateChangeCount(.changeDone)
+
+        var result: Bool?
+        Task { result = await session.closeFolder() }
+        try await waitUntil { a.askCount == 1 }
+        XCTAssertTrue(a.answer(true))
+        try await waitUntil { result != nil }
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(a.askCount, 1)
+        XCTAssertTrue(session.isEnded)
+        XCTAssertTrue(a.windowControllers.isEmpty)
     }
 
     /// The folder ending another way while a confirmation is up finishes the waiting close at
