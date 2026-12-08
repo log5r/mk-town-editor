@@ -178,13 +178,12 @@ final class WorkspaceWikiLinksTests: XCTestCase {
         let new = root.appendingPathComponent("after.md")
         let referring = root.appendingPathComponent("index.md")
         try "body".write(to: old, atomically: true, encoding: .utf8)
-        try "[[Before|label]] `[[before]]`\\[[before]]".write(to: referring,
-            atomically: true, encoding: .utf8)
+        let protected = #"`[[before]]` \[[before]] $[[before]]$"# + "\n\n$$\n[[before]]\n$$"
+        try "[[Before|label]] \(protected)".write(to: referring, atomically: true, encoding: .utf8)
         let plan = try WorkspaceFileOperations.planMove(source: old, destination: new, root: root)
         XCTAssertEqual(plan.changedLinks, 1)
         try plan.apply()
-        XCTAssertEqual(try String(contentsOf: referring, encoding: .utf8),
-            "[[after|label]] `[[before]]`\\[[before]]")
+        XCTAssertEqual(try String(contentsOf: referring, encoding: .utf8), "[[after|label]] \(protected)")
     }
 
     func testRenameKeepsEscapedSeparatorAndAliasInTable() throws {

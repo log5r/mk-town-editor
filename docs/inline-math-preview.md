@@ -46,3 +46,7 @@ swift build --configuration release
 失敗は[既存の調査記録](swiftui-build-errors.md#検証時の記録2026-10-08)と同じ
 `MarkdownPDFExporterTests.testNativePrintCancellationThrowsWithoutCancellingTask` だった。
 この印刷テストは単独実行では通過した。リリースビルドも成功した。
+
+## Wikiリンクを含む数式
+
+拡張 Markdown では `$[[A,B]]$` のように、数式中の角括弧が Wikiリンクと同じ並びになることがあります。数式を描画する前にこの部分をリンクに置き換えると、SwiftMath に渡る式が変わります。Wikiリンクの解析では数式の範囲を除外し、描画に失敗した場合も元の LaTeX を表示します。ノートの改名時にも数式内の角括弧を保持します。

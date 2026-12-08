@@ -130,10 +130,14 @@ enum WorkspaceWikiLinks {
 
     static func links(in source: String, analysis: MarkdownAnalysis? = nil) -> [WorkspaceWikiLink] {
         let analysis = analysis ?? MarkdownAnalysis(source)
-        let excluded = analysis.blocks.filter { $0.kind == .codeBlock }.map(\.sourceRange)
+        let excludesMath = analysis.dialect == .extended && source.contains("$")
+        let excluded = analysis.blocks.filter {
+            $0.kind == .codeBlock ||
+                (excludesMath && $0.kind == .paragraph && MarkdownMath.displayFormula($0.content) != nil)
+        }.map(\.sourceRange)
             + (analysis.frontMatter.map { [$0.sourceRange] } ?? [])
         let tables = analysis.blocks.filter { $0.kind == .table }.map(\.sourceRange)
-        return inlineLinks(in: source, escapesAliasPipeAt: { offset in
+        return inlineLinks(in: source, excludesMath: excludesMath, escapesAliasPipeAt: { offset in
             tables.contains { NSLocationInRange(offset, $0) }
         }).filter { link in
             !excluded.contains { NSLocationInRange(link.range.location, $0) }
@@ -141,16 +145,21 @@ enum WorkspaceWikiLinks {
     }
 
     static func inlineLinks(in source: String, escapesTablePipes: Bool = false) -> [WorkspaceWikiLink] {
-        inlineLinks(in: source, escapesAliasPipeAt: { _ in escapesTablePipes })
+        inlineLinks(in: source, excludesMath: source.contains("$"), escapesAliasPipeAt: { _ in escapesTablePipes })
     }
 
-    private static func inlineLinks(in source: String, escapesAliasPipeAt: (Int) -> Bool) -> [WorkspaceWikiLink] {
+    private static func inlineLinks(in source: String, excludesMath: Bool,
+                                    escapesAliasPipeAt: (Int) -> Bool) -> [WorkspaceWikiLink] {
+        guard source.contains("[[") else { return [] }
         let text = source as NSString
-        let excluded = MarkdownInlineSyntax.codeSpanRanges(in: source)
+        let code = MarkdownInlineSyntax.codeSpanRanges(in: source)
+        let math = excludesMath ? MarkdownMath.inlineProofingRanges(in: source)
+            .filter { !$0.isUnfinished }.map(\.range) : []
         return pattern.matches(in: source, range: NSRange(location: 0, length: text.length))
             .compactMap { match in
                 let start = match.range.location
-                guard !excluded.contains(where: { NSLocationInRange(start, $0) }),
+                guard !MarkdownInlineSyntax.intersects(match.range, sortedRanges: math),
+                      !code.contains(where: { NSLocationInRange(start, $0) }),
                       !isEscaped(text, at: start),
                       !(start > 0 && text.character(at: start - 1) == 33) else { return nil }
                 var targetRange = match.range(at: 1)

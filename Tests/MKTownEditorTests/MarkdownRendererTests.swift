@@ -49,6 +49,25 @@ final class MarkdownRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testWikiLinksPreserveInlineMathAttachmentsAndFallback() {
+        let source = #"🧮 [[Before]] $[[A,B]]$ $\mktownUnknownCommand{[[Missing]]}$ [[After]]"#
+        let context = DocumentContext(fileURL: nil, rendersWikiLinks: true)
+        let baseline = MarkdownRenderer.render(source)
+        let rendered = MarkdownRenderer.render(source, documentContext: context)
+        XCTAssertEqual(rendered.string, baseline.string
+            .replacingOccurrences(of: "[[Before]]", with: "Before")
+            .replacingOccurrences(of: "[[After]]", with: "After"))
+        XCTAssertEqual(wikiLinks(in: rendered).map(\.link.target), ["Before", "After"])
+        let attachmentRange = (rendered.string as NSString).range(of: "\u{FFFC}")
+        XCTAssertNotEqual(attachmentRange.location, NSNotFound)
+        if attachmentRange.location != NSNotFound {
+            XCTAssertTrue(rendered.attribute(.attachment, at: attachmentRange.location,
+                                             effectiveRange: nil) is MarkdownMathAttachment)
+        }
+        XCTAssertTrue(rendered.string.contains(#"$\mktownUnknownCommand{[[Missing]]}$"#))
+    }
+
+    @MainActor
     func testWikiLinksAreOptInAndRequireExtendedMarkdown() {
         let source = "[[Note|タイトル]]"
         XCTAssertTrue(wikiLinks(in: MarkdownRenderer.render(source)).isEmpty)
