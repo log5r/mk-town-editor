@@ -15,6 +15,36 @@ final class MarkdownDocumentLinkTests: XCTestCase {
         XCTAssertNil(navigation.takePosition(for: target))
     }
 
+    func testWikiLinkFailuresPreserveTheSourceAndNeverCreateNotes() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let source = root.appendingPathComponent("Index.md")
+        let contents = Data("[[ Note ]]".utf8)
+        try contents.write(to: source)
+        let a = root.appendingPathComponent("a/Note.md")
+        let b = root.appendingPathComponent("b/Note.md")
+        for note in [a, b] {
+            try manager.createDirectory(at: note.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: note)
+        }
+        let index = WorkspaceDocumentIndex(documents: [source, a, b], root: root)
+        func check(_ target: String, sourceURL: URL?, error: PreviewWikiLinkError) {
+            XCTAssertThrowsError(try PreviewWikiLinkDestination.resolve(target, from: sourceURL,
+                workspaceIndex: index, root: root)) { XCTAssertEqual($0 as? PreviewWikiLinkError, error) }
+        }
+        check("Note", sourceURL: nil, error: .unsaved)
+        check("Note", sourceURL: source, error: .ambiguous("Note", ["a/Note.md", "b/Note.md"]))
+        try manager.removeItem(at: a)
+        check("a/Note", sourceURL: source, error: .missing("a/Note"))
+        check("../Outside", sourceURL: source, error: .missing("../Outside"))
+        XCTAssertFalse(manager.fileExists(atPath: a.path))
+        try manager.createSymbolicLink(at: a, withDestinationURL: b)
+        check("a/Note", sourceURL: source, error: .missing("a/Note"))
+        XCTAssertEqual(try Data(contentsOf: source), contents)
+    }
+
     func testRelativeMarkdownLinkResolvesAgainstCurrentDocument() {
         let context = DocumentContext(fileURL: URL(fileURLWithPath: "/tmp/book/chapters/current.md"))
         let link = MarkdownDocumentLink(url: URL(string: "../intro/first%20draft.md#%E6%A6%82%E8%A6%81")!,

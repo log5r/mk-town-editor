@@ -25,7 +25,7 @@ struct WorkspaceBacklinkIndex: Sendable {
         var skipped = 0
         let workspaceDocuments = documents(in: nodes)
         let documentURLs = workspaceDocuments.map(\.url)
-        let documentIndex = WorkspaceDocumentIndex(documents: documentURLs)
+        let documentIndex = WorkspaceDocumentIndex(documents: documentURLs, root: canonicalRoot)
         for node in workspaceDocuments {
             try Task.checkCancellation()
             let sourceURL = node.url.resolvingSymlinksInPath().standardizedFileURL

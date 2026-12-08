@@ -143,6 +143,32 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
 
     // MARK: - Sessions
 
+    func testWikiLinkOpensIndexedNoteInFolderAndStandaloneWindows() async throws {
+        let harness = Harness()
+        let coordinator = try makeCoordinator(harness)
+        let root = try folder("Wiki")
+        let original = Data("詳しくは [[ MyNote ]] を参照".utf8)
+        let source = root.appendingPathComponent("Index.md")
+        try original.write(to: source)
+        let target = try write("# Note", to: root.appendingPathComponent("Mynote.md"))
+        let standalone = try PreviewWikiLinkDestination.resolve("MyNote", from: source, workspaceIndex: nil, root: nil)
+        try await coordinator.openDocument(at: standalone.fileURL, from: nil)
+        let standaloneWindow = try window(of: target, in: harness)
+        XCTAssertNil(coordinator.session(for: standaloneWindow))
+
+        let session = coordinator.openFolder(at: root)
+        try await waitUntil { session.store.documentURLs.count == 2 }
+        let workspace = try XCTUnwrap(coordinator.wikiLinkFolder(for: source, owner: nil))
+        XCTAssertTrue(workspace === session)
+        let indexed = try PreviewWikiLinkDestination.resolve("MyNote", from: source,
+            workspaceIndex: workspace.store.documentIndex, root: workspace.rootURL)
+        try await coordinator.openDocument(at: indexed.fileURL, from: session)
+        XCTAssertTrue(try window(of: target, in: harness) === standaloneWindow)
+        XCTAssertTrue(coordinator.session(for: standaloneWindow) === session)
+        let note = try MarkdownDocument(data: Data(contentsOf: source))
+        XCTAssertEqual(try note.encodedData(), original)
+    }
+
     func testOpeningTheSameFolderAgainReusesItsSessionAndWindow() async throws {
         let harness = Harness()
         let coordinator = try makeCoordinator(harness)

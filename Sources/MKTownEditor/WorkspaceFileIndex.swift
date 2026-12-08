@@ -30,7 +30,7 @@ struct WorkspaceNode: Identifiable, Sendable, Equatable {
 
     var id: URL { url }
     var isDirectory: Bool { children != nil }
-    var isEditableDocument: Bool { ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()) }
+    var isEditableDocument: Bool { WorkspaceFileIndex.isDocumentFilename(url.lastPathComponent) }
 }
 
 struct WorkspaceScanResult: Sendable {
@@ -91,6 +91,10 @@ struct WorkspaceRootUnavailableError: LocalizedError, Equatable, Sendable {
 }
 
 enum WorkspaceFileIndex {
+    static func isDocumentFilename(_ filename: String) -> Bool {
+        ["md", "markdown", "txt"].contains((filename as NSString).pathExtension.lowercased())
+    }
+
     private static let supportedExtensions: Set<String> = [
         "md", "markdown", "txt", "png", "jpg", "jpeg", "gif", "webp",
         "heic", "tif", "tiff", "bmp", "pdf"
@@ -151,6 +155,53 @@ enum WorkspaceFileIndex {
         catch { throw WorkspaceRootUnavailableError(rootURL: root, underlying: error) }
         return WorkspaceScanResult(nodes: nodes(for: rootContents, depth: 0), isTruncated: truncated,
                                    skippedDirectories: skipped)
+    }
+}
+
+extension WorkspaceDocumentIndex {
+    /// A standalone document grants lookup in its own directory. Follow only the directories
+    /// named in an explicit relative link, while keeping lookup inside that directory tree.
+    init(siblingsOf documentURL: URL, target: String = "") throws {
+        let directory = documentURL.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent()
+        let target = target.trimmingCharacters(in: .whitespaces)
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let manager = FileManager.default
+        func contents(of folder: URL) throws -> [URL] {
+            try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),
+                                            options: [.skipsHiddenFiles])
+        }
+        var directories = [directory]
+        if target.contains("/") {
+            if Self.isValidTarget(target), !target.hasSuffix("/") {
+                let requested = directory.appendingPathComponent(target).standardizedFileURL
+                    .deletingLastPathComponent().pathComponents
+                let base = directory.pathComponents
+                if requested.starts(with: base) {
+                    for component in requested.dropFirst(base.count) {
+                        let name = Self.folded(component)
+                        directories = try directories.flatMap { folder in
+                            try contents(of: folder).filter { child in
+                                guard Self.folded(child.lastPathComponent) == name else { return false }
+                                let values = try child.resourceValues(forKeys: keys)
+                                return values.isDirectory == true && values.isSymbolicLink != true
+                            }
+                        }
+                    }
+                } else {
+                    directories = []
+                }
+            } else {
+                directories = []
+            }
+        }
+        let documents = try directories.flatMap { folder in
+            try contents(of: folder).filter { child in
+                guard WorkspaceFileIndex.isDocumentFilename(child.lastPathComponent) else { return false }
+                let values = try child.resourceValues(forKeys: keys)
+                return values.isRegularFile == true && values.isSymbolicLink != true
+            }
+        }
+        self.init(documents: documents, root: directory)
     }
 }
 
@@ -455,7 +506,7 @@ final class WorkspaceStore: ObservableObject {
         let existingIndex = documentURLs == urls ? documentIndex : nil
         displayTask = Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
-                (settings.display(nodes, root: rootURL), existingIndex ?? WorkspaceDocumentIndex(documents: urls))
+                (settings.display(nodes, root: rootURL), existingIndex ?? WorkspaceDocumentIndex(documents: urls, root: rootURL))
             }.value
             guard let self, !Task.isCancelled, self.displayGeneration == requested else { return }
             if self.documentURLs != urls {

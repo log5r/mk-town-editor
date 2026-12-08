@@ -227,6 +227,15 @@ final class WorkspaceWindowCoordinator: ObservableObject {
         }
     }
 
+    /// A standalone document can use an open folder's index. Prefer its own folder, then
+    /// the most specific containing root when a parent and a child folder are both open.
+    func wikiLinkFolder(for source: URL?, owner: WorkspaceFolderSession?) -> WorkspaceFolderSession? {
+        guard let source else { return nil }
+        if let owner, !owner.isEnded, owner.contains(documentAt: source) { return owner }
+        return sessions.values.filter { $0.contains(documentAt: source) }
+            .max { $0.rootURL.pathComponents.count < $1.rootURL.pathComponents.count }
+    }
+
     func store(for window: NSWindow?) -> WorkspaceStore {
         session(for: window)?.store ?? standaloneStore
     }

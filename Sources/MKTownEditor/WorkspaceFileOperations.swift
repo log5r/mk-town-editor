@@ -315,8 +315,9 @@ enum WorkspaceFileOperations {
         let index = try WorkspaceFileIndex.scan(root: root, maximumEntries: scanMaximumEntries)
         guard !index.isTruncated else { throw WorkspaceFileOperationError.indexTruncated }
         let documents = markdownFiles(in: index.nodes)
-        let documentIndex = WorkspaceDocumentIndex(documents: documents)
-        let movedIndex = WorkspaceDocumentIndex(documents: documents.map { mapped($0, from: source, to: destination) })
+        let documentIndex = WorkspaceDocumentIndex(documents: documents, root: root)
+        let movedIndex = WorkspaceDocumentIndex(
+            documents: documents.map { mapped($0, from: source, to: destination) }, root: root)
         let openBuffers = openDocuments.reduce(into: [URL: MarkdownDocument]()) { result, item in
             result[item.key.resolvingSymlinksInPath().standardizedFileURL] = item.value
         }
@@ -472,6 +473,8 @@ enum WorkspaceFileOperations {
             guard let target = WorkspaceWikiLinks.resolve(wiki.target, from: documentURL,
                 index: documentIndex) else { continue }
             let movedTarget = mapped(target, from: source, to: destination)
+            guard movedIndex.resolveWikiLink(wiki.target, from: newDocumentURL).url
+                != movedIndex.canonicalURL(movedTarget) else { continue }
             let rewritten = WorkspaceWikiLinks.target(for: movedTarget,
                 from: newDocumentURL, index: movedIndex)
             guard rewritten != wiki.target else { continue }
@@ -479,10 +482,9 @@ enum WorkspaceFileOperations {
                 before: original.substring(with: wiki.targetRange), after: rewritten))
         }
         for embed in WorkspaceDocumentEmbed.links(in: text, analysis: analysis) {
-            guard let target = WorkspaceWikiLinks.resolve(embed.target, from: documentURL,
-                index: documentIndex) else { continue }
+            guard let target = documentIndex.resolveEmbed(embed.target, from: documentURL) else { continue }
             let movedTarget = mapped(target, from: source, to: destination)
-            let rewritten = WorkspaceWikiLinks.target(for: movedTarget,
+            let rewritten = WorkspaceWikiLinks.embedTarget(for: movedTarget,
                 from: newDocumentURL, index: movedIndex)
             guard rewritten != embed.target else { continue }
             edits.append(WorkspaceLinkChange(range: embed.targetRange,

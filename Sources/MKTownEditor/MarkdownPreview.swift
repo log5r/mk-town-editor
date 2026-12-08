@@ -52,7 +52,7 @@ struct MarkdownPreview: View {
     var navigationTarget: PreviewNavigationTarget?
     var searchRange: NSRange?
     var onOpenHeading: ((String) -> Void)?
-    var onOpenDocument: ((URL) -> Void)?
+    var onOpenDocument: ((PreviewDocumentLink) -> Void)?
     var workspaceDocumentURLs: [URL] = []
     var workspaceContentRevisions: WorkspaceContentRevisions = .empty
     var workspaceDiskRevision: Int?
@@ -95,6 +95,7 @@ struct MarkdownPreview: View {
     private func renderContext(for analysis: MarkdownAnalysis?) -> DocumentContext {
         var context = documentContext
         context.citationCatalog = citationCatalog
+        context.rendersWikiLinks = onOpenDocument != nil
         if let snapshot, let analysis, snapshot.analysis.identity === analysis.identity {
             context.codeSyntaxTokens = snapshot.codeSyntaxTokens
         }
@@ -237,7 +238,7 @@ struct MarkdownPreview: View {
                                         Text("\(note.number).").font(PreviewSupplementaryFont.body(zoom: zoom))
                                         // 表のセルと同じ描画で、表示倍率とテーマを本文と同じく反映する。
                                         inlineText(renderCache.renderCell(note.content, in: analysis,
-                                            context: renderContext, zoom: zoom,
+                                            context: renderContext, zoom: zoom, sourceRange: note.definitionRange,
                                             remoteRevision: resourceRevision, theme: theme))
                                         Button("本文に戻る", systemImage: "arrow.uturn.backward") {
                                             if let block = layout.visibleBlocks.first(where: {
@@ -314,9 +315,9 @@ struct MarkdownPreview: View {
                             onOpenHeading(fragment)
                             return .handled
                         }
-                        if MarkdownDocumentLink(url: url, context: documentContext) != nil,
+                        if let link = PreviewDocumentLink(url: url, context: documentContext),
                            let onOpenDocument {
-                            onOpenDocument(url)
+                            onOpenDocument(link)
                             return .handled
                         }
                         return .systemAction
@@ -599,12 +600,21 @@ struct MarkdownPreview: View {
         _ cells: [String], table: MarkdownTable, widths: [CGFloat], rowNumber: Int, sourceRange: NSRange,
         in analysis: MarkdownAnalysis
     ) -> some View {
+        let cellRanges: [NSRange?]
+        if renderContext.rendersWikiLinks && cells.contains(where: { $0.contains("[[") }) {
+            let rowRange = rowNumber == 0
+                ? (analysis.source as NSString).lineRange(for: NSRange(location: sourceRange.location, length: 0))
+                : table.rowRanges[rowNumber - 1]
+            cellRanges = analysis.sourceRanges(for: cells, in: rowRange)
+        } else {
+            cellRanges = Array(repeating: nil, count: cells.count)
+        }
         // 折り返したセルがあっても、行のすべてのセルを同じ高さにして縦線をつなげる。
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             ForEach(cells.indices, id: \.self) { column in
                 let rendered = renderCache.renderCell(cells[column], in: analysis,
-                    context: renderContext, zoom: zoom,
-                    remoteRevision: resourceRevision, theme: theme)
+                    context: renderContext, zoom: zoom, sourceRange: cellRanges[column],
+                    escapesTablePipes: true, remoteRevision: resourceRevision, theme: theme)
                 inlineText(rendered, sourceRange: sourceRange)
                     .frame(width: widths[column], alignment: alignment(table.alignments[column]))
                     .padding(8)
@@ -953,7 +963,7 @@ private struct MarkdownTextPreview: NSViewRepresentable {
     let imageRequester: LocalImageRequester
     let analysis: MarkdownAnalysis?
     let onOpenHeading: ((String) -> Void)?
-    let onOpenDocument: ((URL) -> Void)?
+    let onOpenDocument: ((PreviewDocumentLink) -> Void)?
     let zoom: Double
     let remoteRevision: Int
     let loadsExternalLinkPreviews: Bool
@@ -1019,7 +1029,7 @@ private struct MarkdownTextPreview: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var onOpenHeading: ((String) -> Void)?
-        var onOpenDocument: ((URL) -> Void)?
+        var onOpenDocument: ((PreviewDocumentLink) -> Void)?
         var onInspectImage: ((URL) -> Void)?
         var documentContext = DocumentContext(fileURL: nil)
         var renderedSource: String?
@@ -1043,9 +1053,9 @@ private struct MarkdownTextPreview: NSViewRepresentable {
                 onOpenHeading(fragment)
                 return true
             }
-            if MarkdownDocumentLink(url: url, context: documentContext) != nil,
+            if let link = PreviewDocumentLink(url: url, context: documentContext),
                let onOpenDocument {
-                onOpenDocument(url)
+                onOpenDocument(link)
                 return true
             }
             return false
@@ -1090,6 +1100,56 @@ final class HoverPreviewTextView: NSTextView {
     fileprivate var quoteGlyphsNeedUpdate = true
     /// 一時属性を付けたことがあるか。付けた後に引用のない文字列へ変わったら、古い一時属性を外す。
     private var hasHiddenQuoteGlyphs = false
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.control, .option, .command, .shift])
+        let key = event.charactersIgnoringModifiers
+        if (key == "\t" || key == "\u{19}"), modifiers.isSubset(of: .shift),
+           moveLinkSelection(backward: key == "\u{19}" || modifiers.contains(.shift)) {
+            return
+        }
+        if (key == "\r" || key == "\u{3}"), modifiers.isEmpty, let link = selectedLink() {
+            clicked(onLink: link, at: selectedRange().location)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    private func selectedLink() -> Any? {
+        let selection = selectedRange()
+        guard let textStorage, selection.length > 0, selection.location < textStorage.length else { return nil }
+        var linkRange = NSRange()
+        let link = textStorage.attribute(.link, at: selection.location, longestEffectiveRange: &linkRange,
+                                         in: NSRange(location: 0, length: textStorage.length))
+        return selection == linkRange ? link : nil
+    }
+
+    private func moveLinkSelection(backward: Bool) -> Bool {
+        guard let textStorage, textStorage.length > 0 else { return false }
+        let selection = selectedRange()
+        let hasSelectedLink = selectedLink() != nil
+        var nextLink: NSRange?
+        textStorage.enumerateAttribute(.link, in: NSRange(location: 0, length: textStorage.length),
+                                       options: backward ? .reverse : []) { link, range, stop in
+            guard link != nil else { return }
+            let followsSelection = backward ? range.location < selection.location : range.location > selection.location
+            if !hasSelectedLink || followsSelection {
+                nextLink = range
+                stop.pointee = true
+            }
+        }
+        if let nextLink {
+            setSelectedRange(nextLink)
+            scrollRangeToVisible(nextLink)
+            return true
+        }
+        // Return to the standard key loop at the edges, including when links are in separate preview text views.
+        guard hasSelectedLink, let window else { return false }
+        setSelectedRange(NSRange(location: selection.location, length: 0))
+        if backward { window.selectPreviousKeyView(self) }
+        else { window.selectNextKeyView(self) }
+        return true
+    }
 
     private func containsQuoteBars() -> Bool {
         // 文字列の変更を受け取り、覚えた結果を捨てる。
@@ -1314,14 +1374,15 @@ final class DetachedPreviewWindowManager: NSObject, ObservableObject, NSWindowDe
 
     func show(document: Binding<MarkdownDocument>, documentURL: URL?,
               settingsStore: EditorSettingsStore, workspaceStore: WorkspaceStore,
-              updates: PreviewUpdateController) {
+              updates: PreviewUpdateController,
+              openLink: ((PreviewDocumentLink, URL?) async throws -> Void)? = nil) {
         self.documentURL = documentURL
         if let window, window.isVisible {
             window.makeKeyAndOrderFront(nil)
             return
         }
         let content = DetachedPreviewContent(document: document, manager: self,
-            settingsStore: settingsStore, workspaceStore: workspaceStore, updates: updates)
+            settingsStore: settingsStore, workspaceStore: workspaceStore, updates: updates, openLink: openLink)
         let controller = NSHostingController(rootView: content)
         let window = NSWindow(contentViewController: controller)
         window.title = title
@@ -1360,6 +1421,9 @@ private struct DetachedPreviewContent: View {
     @ObservedObject var workspaceStore: WorkspaceStore
     @ObservedObject var updates: PreviewUpdateController
 
+    let openLink: ((PreviewDocumentLink, URL?) async throws -> Void)?
+    @State private var linkError: String?
+
     var body: some View {
         let dialect = settingsStore.markdownDialect(for: manager.documentURL)
         let presentation = PreviewPresentation(
@@ -1375,6 +1439,15 @@ private struct DetachedPreviewContent: View {
                                 preservesSoftLineBreaks: settingsStore.app.preservesSoftLineBreaksInPreview ?? false),
                             snapshot: presentation.snapshot,
                             usesSharedAnalysis: updates.state.isPaused,
+                            onOpenDocument: openLink.map { action in
+                                { link in
+                                    let source = manager.documentURL
+                                    Task {
+                                        do { try await action(link, source) }
+                                        catch { linkError = error.localizedDescription }
+                                    }
+                                }
+                            },
                             workspaceDocumentURLs: workspaceStore.documentURLs,
                             workspaceContentRevisions: workspaceStore.contentRevisions,
                             workspaceDiskRevision: workspaceStore.rootURL == nil ? nil : workspaceStore.fileSystemRevision,
@@ -1390,6 +1463,11 @@ private struct DetachedPreviewContent: View {
                             bodyWidth: settingsStore.app.previewBodyWidth ?? 900)
         }
         .frame(minWidth: 420, minHeight: 300)
+        .alert("リンク先を開けません", isPresented: Binding(
+            get: { linkError != nil }, set: { if !$0 { linkError = nil } }
+        )) {
+            Button("OK") {}
+        } message: { Text(linkError ?? "") }
         // This window is not a SwiftUI scene, so the View menu command cannot reach it; it keeps
         // its own pause button while the update bar is hidden.
         .overlay(alignment: .topTrailing) {

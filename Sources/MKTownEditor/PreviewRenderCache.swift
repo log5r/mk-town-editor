@@ -100,7 +100,21 @@ final class PreviewRenderCache: ObservableObject {
 
     private struct CellKey: Hashable {
         let markdown: MarkdownSourceText
+        let wikiScope: WikiScope?
+        let escapesTablePipes: Bool
         let resourceRevision: Int?
+    }
+
+    private struct WikiScope: Hashable {
+        let range: NSRange
+        let original: MarkdownSourceText
+
+        init?(range: NSRange?, markdown: String, analysis: MarkdownAnalysis, context: DocumentContext) {
+            guard context.rendersWikiLinks, analysis.dialect == .extended, markdown.contains("[["),
+                  let range else { return nil }
+            self.range = range
+            original = MarkdownSourceText((analysis.source as NSString).substring(with: range))
+        }
     }
 
     private struct Entry {
@@ -133,6 +147,7 @@ final class PreviewRenderCache: ObservableObject {
 
     private struct BlockKey: Hashable {
         let block: BlockSignature
+        let wikiScope: WikiScope?
         let resourceRevision: Int?
         /// コードブロックの字句。文脈の同値判定は字句を見ないため、解析の打ち切りで色のない字句を受け取った後に
         /// 色付きの字句が届いた場合に描画し直せるよう、ブロックごとの鍵に含める。
@@ -146,6 +161,8 @@ final class PreviewRenderCache: ObservableObject {
         prepare(analysis, context: context, zoom: zoom, theme: theme)
         // 画像の読み込み状況は画像を含み得るブロックの表示だけに影響する。
         let key = BlockKey(block: BlockSignature(block, showsTaskPrefix: showsTaskPrefix),
+                           wikiScope: WikiScope(range: block.sourceRange, markdown: block.content,
+                                                analysis: analysis, context: context),
                            resourceRevision: Self.mayContainImage(block.content) ||
                             block.table.map { Self.mayContainImage($0) } == true ? remoteRevision : nil,
                            codeSyntaxTokens: block.kind == .codeBlock ? context.codeSyntaxTokens?[block.id] : nil)
@@ -176,10 +193,14 @@ final class PreviewRenderCache: ObservableObject {
 
     func renderCell(_ markdown: String,
                     in analysis: MarkdownAnalysis, context: DocumentContext,
-                    zoom: Double, remoteRevision: Int = 0,
+                    zoom: Double, sourceRange: NSRange? = nil, escapesTablePipes: Bool = false,
+                    remoteRevision: Int = 0,
                     theme: PreviewTheme = .system) -> NSAttributedString {
         prepare(analysis, context: context, zoom: zoom, theme: theme)
         let key = CellKey(markdown: MarkdownSourceText(markdown),
+                          wikiScope: WikiScope(range: sourceRange, markdown: markdown,
+                                               analysis: analysis, context: context),
+                          escapesTablePipes: escapesTablePipes,
                           resourceRevision: Self.mayContainImage(markdown) ? remoteRevision : nil)
         clock += 1
         if var cached = cells[key] {
@@ -188,7 +209,8 @@ final class PreviewRenderCache: ObservableObject {
             return cached.value
         }
         let cell = MarkdownRenderer.$localImageRequester.withValue(imageRequester) {
-            MarkdownRenderer.renderTableCell(markdown, in: analysis, documentContext: context)
+            MarkdownRenderer.renderTableCell(markdown, in: analysis, sourceRange: sourceRange,
+                                             escapesTablePipes: escapesTablePipes, documentContext: context)
         }
         let rendered = PreviewTypography.themed(PreviewTypography.scaled(cell, by: zoom),
             kind: nil, theme: theme)

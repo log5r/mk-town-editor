@@ -1,6 +1,34 @@
 import AppKit
 import Foundation
 
+struct MarkdownWikiLink {
+    let target: String
+    let sourceRange: NSRange
+
+    init?(url: URL) {
+        guard url.scheme == "mktown-wiki", url.host == nil, url.path == "/open",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let target = items.first(where: { $0.name == "target" })?.value, !target.isEmpty,
+              let location = items.first(where: { $0.name == "location" })?.value.flatMap(Int.init),
+              let length = items.first(where: { $0.name == "length" })?.value.flatMap(Int.init),
+              location >= 0, length > 0, location < Int.max - length else { return nil }
+        self.target = target
+        sourceRange = NSRange(location: location, length: length)
+    }
+
+    fileprivate static func url(target: String, sourceRange: NSRange) -> URL? {
+        var components = URLComponents()
+        components.scheme = "mktown-wiki"
+        components.path = "/open"
+        components.queryItems = [
+            URLQueryItem(name: "target", value: target),
+            URLQueryItem(name: "location", value: String(sourceRange.location)),
+            URLQueryItem(name: "length", value: String(sourceRange.length))
+        ]
+        return components.url
+    }
+}
+
 @MainActor
 enum MarkdownRenderer {
     /// プレビューの本文の文字の大きさ。数式ブロックの大きさもこれから決める（`MarkdownMathRenderer.fontSize(surrounding:)`）。
@@ -15,6 +43,87 @@ enum MarkdownRenderer {
     nonisolated private static let referencePattern = try! NSRegularExpression(
         pattern: #"(!?)\[([^\]]+)\](?:\[([^\]]*)\])?"#
     )
+
+    private static func wikiSource(for markdown: String, in analysis: MarkdownAnalysis, range: NSRange,
+                                   context: DocumentContext, escapesTablePipes: Bool = false) -> WikiSource? {
+        guard context.rendersWikiLinks, analysis.dialect == .extended,
+              markdown.contains("[[") else { return nil }
+        return WikiSource(source: analysis.source as NSString, scope: range,
+                          escapesTablePipes: escapesTablePipes)
+    }
+
+    /// Inline fragments omit syntax owned by their block, including quote and list prefixes.
+    /// Find their original lines in order, so repeated links still carry distinct source ranges.
+    private final class WikiSource {
+        struct Replacement {
+            let token: String
+            let url: URL
+            let label: String
+            let original: String
+        }
+
+        let source: NSString
+        let end: Int
+        let escapesTablePipes: Bool
+        var cursor: Int
+
+        init(source: NSString, scope: NSRange, escapesTablePipes: Bool) {
+            self.source = source
+            self.escapesTablePipes = escapesTablePipes
+            cursor = scope.location
+            end = NSMaxRange(scope)
+        }
+
+        func placeholders(in markdown: String, references: [String: MarkdownReference])
+            -> (text: String, links: [Replacement]) {
+            guard markdown.contains("[[") else { return (markdown, []) }
+            matchedLine = nil
+            let matches = WorkspaceWikiLinks.inlineLinks(in: markdown, escapesTablePipes: escapesTablePipes)
+            let protected = MarkdownLinkSyntax.inlineLinks(in: markdown).map(\.range)
+                + referenceMatches(in: markdown, using: references).map { $0.match.range }
+            let result = NSMutableString(string: markdown)
+            let original = markdown as NSString
+            var edits: [(range: NSRange, replacement: Replacement)] = []
+            for match in matches {
+                let target = match.target
+                guard WorkspaceDocumentIndex.isValidTarget(target),
+                      !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
+                      let range = originalRange(of: match.range, in: original),
+                      let url = MarkdownWikiLink.url(target: target, sourceRange: range) else { continue }
+                let alias = match.alias?.trimmingCharacters(in: .whitespaces)
+                let token = "\u{E000}\(UUID().uuidString)\u{E001}"
+                edits.append((match.range,
+                              Replacement(token: token, url: url,
+                                          label: alias.flatMap { $0.isEmpty ? nil : $0 } ?? target,
+                                          original: original.substring(with: match.range))))
+            }
+            for edit in edits.reversed() {
+                result.replaceCharacters(in: edit.range, with: edit.replacement.token)
+            }
+            return (result as String, edits.map(\.replacement))
+        }
+
+        private func originalRange(of range: NSRange, in markdown: NSString) -> NSRange? {
+            // Include the complete inline line so an escaped or code occurrence of the
+            // same spelling on an earlier line does not determine the source offset.
+            var start = 0
+            var contentEnd = 0
+            markdown.getLineStart(&start, end: nil, contentsEnd: &contentEnd, for: range)
+            if let matched = matchedLine, matched.line == start {
+                return NSRange(location: matched.source + range.location - start, length: range.length)
+            }
+            guard NSMaxRange(range) <= contentEnd else { return nil }
+            let line = markdown.substring(with: NSRange(location: start, length: contentEnd - start))
+            let found = source.range(of: line, options: .literal,
+                                     range: NSRange(location: cursor, length: end - cursor))
+            guard found.location != NSNotFound else { return nil }
+            matchedLine = (start, found.location)
+            cursor = min(end, NSMaxRange(source.lineRange(for: found)))
+            return NSRange(location: found.location + range.location - start, length: range.length)
+        }
+
+        private var matchedLine: (line: Int, source: Int)?
+    }
 
     static func render(_ markdown: String,
                        documentContext: DocumentContext = DocumentContext(fileURL: nil)) -> NSAttributedString {
@@ -79,7 +188,9 @@ enum MarkdownRenderer {
             for note in analysis.footnotes.entries {
                 let prefix = NSMutableAttributedString(string: "\(note.number). ", attributes: text)
                 prefix.append(inline(note.content, baseFont: .systemFont(ofSize: 13),
-                    references: analysis.references, context: context))
+                    references: analysis.references, context: context,
+                    wikiSource: wikiSource(for: note.content, in: analysis, range: note.definitionRange,
+                                           context: context)))
                 let back = NSMutableAttributedString(string: " ↩", attributes: text)
                 back.addAttribute(.link, value: URL(string: "mktown-footnote-back:///\(note.number)")!,
                     range: NSRange(location: 1, length: 1))
@@ -123,7 +234,7 @@ enum MarkdownRenderer {
                                codeContainers: codeContainers, into: &builder)
                 continue
             }
-            let rendered = render(block, references: analysis.references, footnotes: analysis.footnotes,
+            let rendered = render(block, in: analysis,
                                   context: context)
             if block.kind == .codeBlock {
                 builder.appendCodeBlock(block, rendered: rendered, quoteDepth: quoteDepth)
@@ -157,19 +268,21 @@ enum MarkdownRenderer {
         var context = documentContext
         context.markdownDialect = analysis.dialect
         context.crossReferences = analysis.crossReferences
-        return render(block, references: analysis.references, footnotes: analysis.footnotes,
+        return render(block, in: analysis,
                showTaskPrefix: showTaskPrefix,
                context: context)
     }
 
     static func renderTableCell(_ markdown: String, in analysis: MarkdownAnalysis,
+                                sourceRange: NSRange? = nil, escapesTablePipes: Bool = false,
                                 documentContext: DocumentContext = DocumentContext(fileURL: nil)) -> NSAttributedString {
         var context = documentContext
         context.markdownDialect = analysis.dialect
         context.crossReferences = analysis.crossReferences
         return inline(markdown, baseFont: .systemFont(ofSize: 14), references: analysis.references,
-               footnotes: analysis.footnotes,
-               context: context)
+               footnotes: analysis.footnotes, context: context,
+               wikiSource: sourceRange.flatMap { wikiSource(for: markdown, in: analysis, range: $0,
+                   context: context, escapesTablePipes: escapesTablePipes) })
     }
 
     static func renderCallout(_ block: MarkdownBlock, in analysis: MarkdownAnalysis,
@@ -238,8 +351,7 @@ enum MarkdownRenderer {
                 pending.append((false, renderTree(child, in: analysis, context: context)))
             } else {
                 pending.append((child.kind == .blank,
-                                render(child, references: analysis.references,
-                                       footnotes: analysis.footnotes, context: context)))
+                                render(child, in: analysis, context: context)))
                 analysis.children(of: child).forEach(visit)
             }
         }
@@ -274,9 +386,7 @@ enum MarkdownRenderer {
             }
             return quote(content)
         }
-        let output = NSMutableAttributedString(attributedString: render(block, references: analysis.references,
-                                                                       footnotes: analysis.footnotes,
-                                                                       context: context))
+        let output = NSMutableAttributedString(attributedString: render(block, in: analysis, context: context))
         if !children.isEmpty {
             output.append(NSAttributedString(string: "\n"))
             output.append(renderSequence(children, in: analysis, context: context))
@@ -307,10 +417,12 @@ enum MarkdownRenderer {
     }
 
     private static func render(
-        _ block: MarkdownBlock, references: [String: MarkdownReference],
-        footnotes: MarkdownFootnoteIndex, showTaskPrefix: Bool = true,
-        context: DocumentContext
+        _ block: MarkdownBlock, in analysis: MarkdownAnalysis,
+        showTaskPrefix: Bool = true, context: DocumentContext
     ) -> NSAttributedString {
+        let references = analysis.references
+        let footnotes = analysis.footnotes
+        let wikiSource = wikiSource(for: block.content, in: analysis, range: block.sourceRange, context: context)
         switch block.kind {
         case .blank:
             return NSAttributedString(string: "")
@@ -331,19 +443,18 @@ enum MarkdownRenderer {
         case let .heading(level):
             let sizes: [CGFloat] = [28, 23, 20, 18, 16, 15]
             return inline(
-                paragraphContent(block, preservesSoftLineBreaks: context.preservesSoftLineBreaks),
+                block.content,
                 baseFont: .systemFont(ofSize: sizes[level - 1], weight: level < 3 ? .bold : .semibold),
                 paragraphSpacing: level < 3 ? 14 : 9, references: references,
-                footnotes: footnotes, context: context
+                footnotes: footnotes, context: context, wikiSource: wikiSource, paragraph: block
             )
         case .quote:
             return NSAttributedString(string: "")
         case .unorderedList:
             let task = block.task
-            let content = inline(paragraphContent(block, content: task?.content,
-                                                  preservesSoftLineBreaks: context.preservesSoftLineBreaks),
+            let content = inline(task?.content ?? block.content,
                                  baseFont: .systemFont(ofSize: bodyFontSize), references: references,
-                                 footnotes: footnotes, context: context)
+                                 footnotes: footnotes, context: context, wikiSource: wikiSource, paragraph: block)
             if showTaskPrefix || task == nil {
                 let prefix = task.map { $0.isChecked ? String(localized: "☑ 完了  ") : String(localized: "☐ 未完了  ") } ?? "•  "
                 content.insert(NSAttributedString(string: prefix, attributes: listMarkerAttributes()), at: 0)
@@ -352,10 +463,9 @@ enum MarkdownRenderer {
             return content
         case let .orderedList(number):
             let task = block.task
-            let content = inline(paragraphContent(block, content: task?.content,
-                                                  preservesSoftLineBreaks: context.preservesSoftLineBreaks),
+            let content = inline(task?.content ?? block.content,
                                  baseFont: .systemFont(ofSize: bodyFontSize), references: references,
-                                 footnotes: footnotes, context: context)
+                                 footnotes: footnotes, context: context, wikiSource: wikiSource, paragraph: block)
             let prefix = showTaskPrefix
                 ? task.map { "\(number).  " + ($0.isChecked ? String(localized: "☑ 完了  ") : String(localized: "☐ 未完了  ")) }
                     ?? "\(number).  "
@@ -382,12 +492,12 @@ enum MarkdownRenderer {
                 for entry in definitionList.entries {
                     if output.length > 0 { output.append(NSAttributedString(string: "\n")) }
                     let term = inline(entry.term, baseFont: .boldSystemFont(ofSize: bodyFontSize),
-                                      references: references, footnotes: footnotes, context: context)
+                                      references: references, footnotes: footnotes, context: context, wikiSource: wikiSource)
                     output.append(term)
                     for definition in entry.definitions {
                         output.append(NSAttributedString(string: "\n    "))
                         output.append(inline(definition, baseFont: .systemFont(ofSize: bodyFontSize),
-                                             references: references, footnotes: footnotes, context: context))
+                                             references: references, footnotes: footnotes, context: context, wikiSource: wikiSource))
                     }
                 }
                 return output
@@ -403,11 +513,11 @@ enum MarkdownRenderer {
                 }
                 return output
             }
-            let content = inline(paragraphContent(block,
-                                                  preservesSoftLineBreaks: context.preservesSoftLineBreaks),
+            let content = inline(block.content,
                                  baseFont: .systemFont(ofSize: bodyFontSize),
                                  captionStandaloneImage: true,
-                                 references: references, footnotes: footnotes, context: context)
+                                 references: references, footnotes: footnotes, context: context,
+                                 wikiSource: wikiSource, paragraph: block)
             // リスト項目の続きの段落だけを字下げする。引用の直下の段落（深さ0）は引用記号の後ろに続ける。
             if block.nestingDepth > 0 {
                 applyContinuationIndent(to: content, depth: block.nestingDepth)
@@ -448,10 +558,16 @@ enum MarkdownRenderer {
         captionStandaloneImage: Bool = false,
         references: [String: MarkdownReference] = [:],
         footnotes: MarkdownFootnoteIndex? = nil,
-        context: DocumentContext
+        context: DocumentContext,
+        wikiSource: WikiSource? = nil,
+        paragraph: MarkdownBlock? = nil
     ) -> NSMutableAttributedString {
-        let cross = context.crossReferences?.placeholders(in: markdown)
-        let linked = cross?.text ?? markdown
+        let wiki = wikiSource?.placeholders(in: markdown, references: references)
+        let prepared = wiki?.text ?? markdown
+        let body = paragraph.map { paragraphContent($0, content: prepared,
+            preservesSoftLineBreaks: context.preservesSoftLineBreaks) } ?? prepared
+        let cross = context.crossReferences?.placeholders(in: body)
+        let linked = cross?.text ?? body
         let cited = context.markdownDialect == .extended && linked.contains("[@")
             ? MarkdownCitationCatalog.resolved(for: context)?.replaceInline(linked) ?? linked
             : linked
@@ -618,6 +734,24 @@ enum MarkdownRenderer {
             }
             result.replaceCharacters(in: range, with: replacement)
         }
+        for replacement in (wiki?.links ?? []).reversed() {
+            let range = (result.string as NSString).range(of: replacement.token)
+            guard range.location != NSNotFound else { continue }
+            var attributes = result.attributes(at: range.location, effectiveRange: nil)
+            let intent = (attributes[.inlinePresentationIntent] as? InlinePresentationIntent)
+                ?? (attributes[.inlinePresentationIntent] as? NSNumber).map {
+                    InlinePresentationIntent(rawValue: $0.uintValue)
+                }
+            if attributes[.link] != nil || intent?.contains(.code) == true {
+                result.replaceCharacters(in: range, with: NSAttributedString(string: replacement.original,
+                                                                             attributes: attributes))
+                continue
+            }
+            attributes[.link] = replacement.url
+            attributes[.foregroundColor] = NSColor.linkColor
+            result.replaceCharacters(in: range, with: NSAttributedString(string: replacement.label,
+                                                                         attributes: attributes))
+        }
         return result
     }
 
@@ -657,31 +791,39 @@ enum MarkdownRenderer {
         in markdown: String, using references: [String: MarkdownReference]
     ) -> String {
         guard !references.isEmpty else { return markdown }
-        let source = markdown as NSString
         let result = NSMutableString(string: markdown)
+        for entry in referenceMatches(in: markdown, using: references).reversed() {
+            let replacement = entry.match.range(at: 1).length > 0
+                ? "![\(entry.label)](<\(entry.reference.destination)>)"
+                : "[\(entry.label)](<\(entry.reference.destination)>)"
+            result.replaceCharacters(in: entry.match.range, with: replacement)
+        }
+        return result as String
+    }
+
+    nonisolated private static func referenceMatches(
+        in markdown: String, using references: [String: MarkdownReference]
+    ) -> [(match: NSTextCheckingResult, label: String, reference: MarkdownReference)] {
+        guard !references.isEmpty else { return [] }
+        let source = markdown as NSString
         let codeSpans = MarkdownInlineSyntax.codeSpanRanges(in: markdown)
         let matches = referencePattern.matches(in: markdown,
             range: NSRange(location: 0, length: source.length))
-        for match in matches.reversed() {
-            if codeSpans.contains(where: { NSLocationInRange(match.range.location, $0) }) { continue }
+        return matches.compactMap { match in
+            if codeSpans.contains(where: { NSLocationInRange(match.range.location, $0) }) { return nil }
             let end = NSMaxRange(match.range)
-            if end < source.length, source.character(at: end) == 40 { continue }
+            if end < source.length, source.character(at: end) == 40 { return nil }
             if match.range.location > 0 {
                 let prefix = source.substring(to: match.range.location)
-                if prefix.reversed().prefix(while: { $0 == "\\" }).count % 2 == 1 { continue }
+                if prefix.reversed().prefix(while: { $0 == "\\" }).count % 2 == 1 { return nil }
             }
             let label = source.substring(with: match.range(at: 2))
             let explicitRange = match.range(at: 3)
             let key = explicitRange.location == NSNotFound || explicitRange.length == 0
                 ? label : source.substring(with: explicitRange)
-            guard let reference = references[MarkdownAnalysis.normalizedReferenceLabel(key)] else { continue }
-            let isImage = match.range(at: 1).length > 0
-            let replacement = isImage
-                ? "![\(label)](<\(reference.destination)>)"
-                : "[\(label)](<\(reference.destination)>)"
-            result.replaceCharacters(in: match.range, with: replacement)
+            guard let reference = references[MarkdownAnalysis.normalizedReferenceLabel(key)] else { return nil }
+            return (match, label, reference)
         }
-        return result as String
     }
 
     private static func baseAttributes(

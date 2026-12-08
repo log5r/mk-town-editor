@@ -215,6 +215,7 @@ struct MarkdownAnalysis: Sendable {
     }
 
     let identity = Identity()
+    let source: String
     let dialect: MarkdownDialect
     let blocks: [MarkdownBlock]
     let references: [String: MarkdownReference]
@@ -226,6 +227,7 @@ struct MarkdownAnalysis: Sendable {
     let containsCitationSyntax: Bool
 
     init(_ markdown: String, dialect: MarkdownDialect = .extended) {
+        source = markdown
         self.dialect = dialect
         let preliminary = Self.parse(markdown, dialect: dialect)
         let frontMatter = dialect == .extended ? MarkdownFrontMatter(source: markdown) : nil
@@ -253,6 +255,21 @@ struct MarkdownAnalysis: Sendable {
     }
 
     var rootBlocks: [MarkdownBlock] { blocks.filter { $0.parentID == nil } }
+
+    /// The table parser retains trimmed cell text. Locate the cells in order within their original row.
+    func sourceRanges(for cells: [String], in row: NSRange) -> [NSRange?] {
+        let text = source as NSString
+        let end = NSMaxRange(row)
+        var cursor = row.location
+        return cells.map { cell in
+            guard !cell.isEmpty else { return nil }
+            let range = text.range(of: cell, options: .literal,
+                                   range: NSRange(location: cursor, length: end - cursor))
+            guard range.location != NSNotFound else { return nil }
+            cursor = NSMaxRange(range)
+            return range
+        }
+    }
 
     private static func maskedRegions(in source: String, ranges: [NSRange]) -> String {
         var units = Array(source.utf16)

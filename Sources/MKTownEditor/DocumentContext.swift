@@ -7,6 +7,7 @@ struct DocumentContext: Equatable, Sendable {
     var markdownDialect: MarkdownDialect = .extended
     /// プレビューの段落内で、通常の改行もそのまま表示する。
     var preservesSoftLineBreaks = false
+    var rendersWikiLinks = false
     var crossReferences: MarkdownCrossReferences? = nil
     /// 解決済みの参考文献。`nil` の場合は描画時に書類のフォルダから読み込む。
     var citationCatalog: MarkdownCitationCatalog? = nil
@@ -18,6 +19,7 @@ struct DocumentContext: Equatable, Sendable {
         lhs.fileURL == rhs.fileURL && lhs.attachmentDirectory == rhs.attachmentDirectory &&
             lhs.markdownDialect == rhs.markdownDialect &&
             lhs.preservesSoftLineBreaks == rhs.preservesSoftLineBreaks &&
+            lhs.rendersWikiLinks == rhs.rendersWikiLinks &&
             lhs.crossReferences == rhs.crossReferences &&
             lhs.citationCatalog == rhs.citationCatalog
     }
