@@ -44,14 +44,14 @@ final class PreviewInlineTextTests: XCTestCase {
 
         try Support.hosted(preview) { host in
             let view = try Support.textView("会議メモ と 詳細資料", in: host)
-            func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws {
+            @MainActor func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws {
                 let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
                     modifierFlags: modifiers, timestamp: 0, windowNumber: view.window?.windowNumber ?? 0,
                     context: nil, characters: characters, charactersIgnoringModifiers: characters,
                     isARepeat: false, keyCode: code))
                 view.keyDown(with: event)
             }
-            func selection() -> String {
+            @MainActor func selection() -> String {
                 (view.string as NSString).substring(with: view.selectedRange())
             }
 
