@@ -904,6 +904,170 @@ final class WorkspaceWindowCoordinatorTests: XCTestCase {
         XCTAssertFalse(otherSession.isEnded)
     }
 
+    /// Choosing another folder lets go of the documents outside it. They stay open on their own,
+    /// with their tabs and frames, and the folder shows its home window beside them. Before, they
+    /// stayed members under the new folder's name, and closing the folder closed them too.
+    func testReselectingAFolderReleasesDocumentsOutsideTheNewRoot() async throws {
+        let harness = Harness()
+        harness.makeDocument = { CloseRecordingDocument() }
+        let coordinator = try makeCoordinator(harness)
+        let container = try folder("released")
+        let old = container.appendingPathComponent("old")
+        let a = try write("# a", to: old.appendingPathComponent("a.md"))
+        let b = try write("# b", to: old.appendingPathComponent("b.md"))
+        let new = try folder("released-new")
+        _ = try write("n", to: new.appendingPathComponent("n.md"))
+        let session = coordinator.openFolder(at: old)
+        await session.openingTask?.value
+        // A folder that contains the documents: they must not move there either.
+        let enclosing = coordinator.openFolder(at: container)
+        await enclosing.openingTask?.value
+        // Opened before they join the folder, to read the windows' own tab identifiers.
+        _ = try await coordinator.dependencies.openDocument(a)
+        _ = try await coordinator.dependencies.openDocument(b)
+        let aWindow = try window(of: a, in: harness), bWindow = try window(of: b, in: harness)
+        let aIdentifier = aWindow.tabbingIdentifier, bIdentifier = bWindow.tabbingIdentifier
+        try await coordinator.openDocument(at: a, from: session)
+        try await coordinator.openDocument(at: b, from: session)
+        let aDocument = try XCTUnwrap(aWindow.windowController?.document as? CloseRecordingDocument)
+        let bDocument = try XCTUnwrap(bWindow.windowController?.document as? CloseRecordingDocument)
+        bDocument.updateChangeCount(.changeDone)
+        XCTAssertTrue(aWindow.tabbedWindows?.contains(bWindow) == true, "a and b start as tabs of one window")
+        XCTAssertEqual(aWindow.tabbingIdentifier, session.tabbingIdentifier)
+        let aFrame = aWindow.frame, bFrame = bWindow.frame
+
+        coordinator.reselect(session, to: new)
+        for window in [aWindow, bWindow] {
+            XCTAssertFalse(session.contains(window), "a document outside the new folder leaves it")
+            XCTAssertNil(coordinator.session(for: window))
+            XCTAssertTrue(coordinator.store(for: window) === coordinator.standaloneStore)
+            XCTAssertEqual(window.subtitle, "", "the released window no longer shows the folder's name")
+            XCTAssertNotEqual(window.tabbingIdentifier, session.tabbingIdentifier)
+        }
+        XCTAssertNil(coordinator.session(containingDocumentAt: a), "a released document does not move to another folder")
+        XCTAssertNil(coordinator.session(containingDocumentAt: b))
+        XCTAssertEqual(aWindow.tabbingIdentifier, aIdentifier, "the window's own tab identifier comes back")
+        XCTAssertEqual(bWindow.tabbingIdentifier, bIdentifier)
+        XCTAssertTrue(aWindow.tabbedWindows?.contains(bWindow) == true, "the released tabs stay together")
+        XCTAssertEqual(aWindow.frame, aFrame, "the released windows do not move")
+        XCTAssertEqual(bWindow.frame, bFrame)
+        XCTAssertFalse(aDocument.windowControllers.isEmpty, "the released documents stay open")
+        XCTAssertFalse(bDocument.windowControllers.isEmpty)
+        XCTAssertTrue(bDocument.isDocumentEdited, "the released document keeps its changes")
+        XCTAssertTrue(session.homeWindow.isVisible, "the folder left without documents shows its home window")
+        XCTAssertEqual(session.homeWindow.frame.size, aFrame.size)
+        XCTAssertNotEqual(session.homeWindow.frame.origin, aFrame.origin,
+                          "the home window does not cover the released documents")
+
+        try await becomeMain(aWindow)
+        XCTAssertFalse(session.contains(aWindow), "the released window does not come back when it becomes main")
+        XCTAssertNil(coordinator.session(for: aWindow))
+        XCTAssertNil(coordinator.library.lastDocumentURL(for: new))
+
+        let closed = await session.closeFolder()
+        XCTAssertTrue(closed)
+        XCTAssertEqual(bDocument.shownWhenAsked, [], "closing the folder does not ask a released document")
+        XCTAssertFalse(aDocument.windowControllers.isEmpty, "closing the folder leaves the released documents open")
+        XCTAssertFalse(bDocument.windowControllers.isEmpty)
+        XCTAssertTrue((aWindow.tabGroup?.selectedWindow ?? aWindow).isVisible)
+        XCTAssertFalse(enclosing.isEnded)
+    }
+
+    /// Narrowing a folder to a subfolder keeps the tabs inside it where they are and splits the
+    /// others off into a window of their own, one step aside.
+    func testReselectingASubfolderSplitsOffTheTabsOutsideIt() async throws {
+        let harness = Harness()
+        let coordinator = try makeCoordinator(harness)
+        let root = try folder("narrow")
+        let sub = root.appendingPathComponent("sub")
+        let y = try write("# y", to: root.appendingPathComponent("y.md"))
+        let z = try write("# z", to: root.appendingPathComponent("z.md"))
+        let x = try write("# x", to: sub.appendingPathComponent("x.md"))
+        let session = coordinator.openFolder(at: root)
+        await session.openingTask?.value
+        for url in [y, z, x] { try await coordinator.openDocument(at: url, from: session) }
+        let yWindow = try window(of: y, in: harness), zWindow = try window(of: z, in: harness)
+        let xWindow = try window(of: x, in: harness)
+        XCTAssertEqual(xWindow.tabbedWindows, [yWindow, zWindow, xWindow], "y, z and x start as tabs of one window")
+        zWindow.tabGroup?.selectedWindow = zWindow
+        let frame = xWindow.frame
+
+        coordinator.reselect(session, to: sub)
+        XCTAssertTrue(session.contains(xWindow), "the document inside the new folder stays")
+        XCTAssertEqual(xWindow.frame, frame, "the tab left in the folder does not move")
+        XCTAssertEqual(xWindow.subtitle, "sub")
+        XCTAssertFalse(session.homeWindow.isVisible, "a folder with documents does not show its home window")
+        for window in [yWindow, zWindow] {
+            XCTAssertFalse(session.contains(window), "a document outside the new folder leaves it")
+            XCTAssertNil(coordinator.session(for: window))
+            XCTAssertFalse(xWindow.tabbedWindows?.contains(window) == true, "it leaves the folder's tab group")
+            XCTAssertEqual(window.subtitle, "")
+            XCTAssertEqual(window.frame.size, frame.size)
+            XCTAssertNotEqual(window.frame.origin, frame.origin, "the split-off window does not cover the folder's")
+        }
+        XCTAssertEqual(yWindow.tabbedWindows, [yWindow, zWindow], "the released documents stay tabs in their order")
+        XCTAssertTrue(zWindow.tabGroup?.selectedWindow === zWindow, "the selected tab stays selected")
+
+        try await becomeMain(yWindow)
+        XCTAssertFalse(session.contains(yWindow), "the released window does not come back when it becomes main")
+        XCTAssertFalse(session.contains(zWindow))
+        XCTAssertTrue(session.contains(xWindow))
+    }
+
+    /// An untitled document has no place outside the folder, so it stays when the folder is
+    /// replaced by another one.
+    func testReselectingAFolderKeepsItsUntitledDocuments() async throws {
+        let harness = Harness()
+        let coordinator = try makeCoordinator(harness)
+        let old = try folder("untitled-old"), new = try folder("untitled-new")
+        let a = try write("# a", to: old.appendingPathComponent("a.md"))
+        let session = coordinator.openFolder(at: old)
+        await session.openingTask?.value
+        let untitled = NSDocument()
+        let untitledWindow = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 500, height: 400),
+                                      styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                      backing: .buffered, defer: true)
+        untitledWindow.isReleasedWhenClosed = false
+        untitled.addWindowController(NSWindowController(window: untitledWindow))
+        harness.windows.append(untitledWindow)
+        session.attach(untitledWindow, activates: true)
+        try await coordinator.openDocument(at: a, from: session)
+        let aWindow = try window(of: a, in: harness)
+        XCTAssertTrue(untitledWindow.tabbedWindows?.contains(aWindow) == true)
+
+        coordinator.reselect(session, to: new)
+        XCTAssertTrue(session.contains(untitledWindow), "an untitled document stays in the folder")
+        XCTAssertEqual(untitledWindow.subtitle, "untitled-new")
+        XCTAssertEqual(untitledWindow.tabbingIdentifier, session.tabbingIdentifier)
+        XCTAssertFalse(session.contains(aWindow))
+        XCTAssertFalse(untitledWindow.tabbedWindows?.contains(aWindow) == true)
+        XCTAssertFalse(session.homeWindow.isVisible)
+    }
+
+    /// Choosing the same folder again only restarts its access: a tab dragged in from outside
+    /// the folder stays a member.
+    func testReselectingTheSameFolderKeepsATabDraggedInFromOutside() async throws {
+        let harness = Harness()
+        let coordinator = try makeCoordinator(harness)
+        let root = try folder("same")
+        let inside = try write("# in", to: root.appendingPathComponent("in.md"))
+        let other = try write("# other", to: base.appendingPathComponent("dragged.md"))
+        let session = coordinator.openFolder(at: root)
+        await session.openingTask?.value
+        try await coordinator.openDocument(at: inside, from: session)
+        try await coordinator.openDocument(at: other, from: nil)
+        let member = try window(of: inside, in: harness), dragged = try window(of: other, in: harness)
+        member.addTabbedWindow(dragged, ordered: .above)
+        NotificationCenter.default.post(name: NSWindow.didBecomeMainNotification, object: dragged)
+        XCTAssertTrue(session.contains(dragged))
+
+        coordinator.reselect(session, to: root)
+        XCTAssertTrue(session.contains(dragged), "reselecting the same folder releases nothing")
+        XCTAssertTrue(session.contains(member))
+        XCTAssertTrue(member.tabbedWindows?.contains(dragged) == true)
+        XCTAssertEqual(dragged.subtitle, "same")
+    }
+
     func testReselectingTheSameFolderRestartsAccess() async throws {
         let harness = Harness()
         let coordinator = try makeCoordinator(harness)
