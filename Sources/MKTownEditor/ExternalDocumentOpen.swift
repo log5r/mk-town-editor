@@ -116,7 +116,7 @@ struct ExternalDocumentOpenRequest: Equatable {
     }
 
     @MainActor
-    func open(in application: NSApplication, workspace: WorkspaceStore? = nil,
+    func open(in application: NSApplication, coordinator: WorkspaceWindowCoordinator? = nil,
               tracker: ExternalDocumentOpenTracker = .shared) {
         // CLI requests are valid only while the caller's private reply directory exists.
         let reply = requestID.flatMap(ExternalOpenReply.init(id:))
@@ -135,17 +135,13 @@ struct ExternalDocumentOpenRequest: Equatable {
                 return
             }
             if directory.boolValue {
-                guard reply != nil, let workspace else {
+                guard let reply, let coordinator else {
                     failed(CocoaError(.fileReadUnsupportedScheme))
                     return
                 }
-                do {
-                    let document = try controller.openUntitledDocumentAndDisplay(false)
-                    workspace.openFolder(at: fileURL)
-                    tracker.configure(document, showingWorkspace: true)
-                    tracker.show(document, background: isBackground)
-                    tracker.finishOpening(document, reply: reply, waitsForClose: waitsForClose)
-                } catch { failed(error) }
+                // The same folder opened from the menu and from the terminal shares one session.
+                let session = coordinator.openFolder(at: fileURL, activates: !isBackground)
+                tracker.finishOpening(session, reply: reply, waitsForClose: waitsForClose)
                 return
             }
 
@@ -245,7 +241,6 @@ final class ExternalDocumentOpenTracker: NSObject {
     struct Configuration: Equatable {
         let isReadOnly: Bool
         let editorLocation: ExternalEditorLocation?
-        let showingWorkspace: Bool
     }
 
     private final class PendingConfiguration: NSObject {
@@ -258,9 +253,8 @@ final class ExternalDocumentOpenTracker: NSObject {
     private var waiters: [ObjectIdentifier: [ExternalOpenReply]] = [:]
 
     func configure(_ document: NSDocument, isReadOnly: Bool = false,
-                   editorLocation: ExternalEditorLocation? = nil, showingWorkspace: Bool = false) {
-        let configuration = Configuration(isReadOnly: isReadOnly, editorLocation: editorLocation,
-                                          showingWorkspace: showingWorkspace)
+                   editorLocation: ExternalEditorLocation? = nil) {
+        let configuration = Configuration(isReadOnly: isReadOnly, editorLocation: editorLocation)
         configurations.setObject(PendingConfiguration(configuration), forKey: document)
     }
 
@@ -301,6 +295,18 @@ final class ExternalDocumentOpenTracker: NSObject {
         reply.write("opened")
     }
 
+    /// Replies once the folder's first window is shown. A folder waits for the end of its
+    /// session, not for one of its documents: closing the last document returns to the folder's
+    /// window, which is still open.
+    func finishOpening(_ session: WorkspaceFolderSession, reply: ExternalOpenReply, waitsForClose: Bool) {
+        Task { @MainActor in
+            await session.openingTask?.value
+            reply.write("opened")
+            // A session that already ended completes the wait at once.
+            if waitsForClose { session.onEnd { reply.write("closed") } }
+        }
+    }
+
     @objc private func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
@@ -326,7 +332,10 @@ final class ExternalDocumentOpenAppDelegate: NSObject, NSApplicationDelegate {
         self.application = application
     }
 
-    lazy var workspace = WorkspaceStore()
+    /// フォルダのウインドウの組。CLI から書類ウインドウより先にフォルダを開くことがある。
+    lazy var coordinator = WorkspaceWindowCoordinator(dependencies: .live(
+        settingsStore: AppSharedObjects.settingsStore, navigation: .shared,
+        layoutActivation: AppSharedObjects.layoutActivation))
 
     var repairedActivationPolicy: Bool { activation.repairedPolicy }
 
@@ -341,7 +350,7 @@ final class ExternalDocumentOpenAppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            ExternalDocumentOpenRequest(url: url)?.open(in: application, workspace: workspace)
+            ExternalDocumentOpenRequest(url: url)?.open(in: application, coordinator: coordinator)
         }
     }
 }

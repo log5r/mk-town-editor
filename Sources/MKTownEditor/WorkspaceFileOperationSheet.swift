@@ -42,13 +42,16 @@ struct WorkspaceFileOperationSheet: View {
     let rootURL: URL
     let currentDocumentURL: URL?
     let onComplete: () -> Void
+    /// 作成したMarkdown書類を受け取る。書類のないフォルダのウインドウは、これで作った書類を開く。
+    let onCreateDocument: ((URL) -> Void)?
 
     init(action: WorkspaceFileAction, rootURL: URL, currentDocumentURL: URL?,
-         onComplete: @escaping () -> Void) {
+         onComplete: @escaping () -> Void, onCreateDocument: ((URL) -> Void)? = nil) {
         self.action = action
         self.rootURL = rootURL
         self.currentDocumentURL = currentDocumentURL
         self.onComplete = onComplete
+        self.onCreateDocument = onCreateDocument
         let initialName: String
         switch action {
         case .createDocument: initialName = String(localized: "新規書類.md")
@@ -259,12 +262,12 @@ struct WorkspaceFileOperationSheet: View {
         operationTask = Task {
             var appliedMove = false
             do {
-                let worker = Task.detached(priority: .userInitiated) {
+                let worker = Task.detached(priority: .userInitiated) { () throws -> URL? in
                     switch action {
                     case let .createDocument(directory):
-                        _ = try WorkspaceFileOperations.create(name: enteredName, in: directory,
-                                                               root: root, folder: false,
-                                                               contents: selectedText)
+                        return try WorkspaceFileOperations.create(name: enteredName, in: directory,
+                                                                  root: root, folder: false,
+                                                                  contents: selectedText)
                     case let .createFolder(directory):
                         _ = try WorkspaceFileOperations.create(name: enteredName, in: directory,
                                                                root: root, folder: true)
@@ -274,8 +277,9 @@ struct WorkspaceFileOperationSheet: View {
                     case let .trash(source):
                         _ = try WorkspaceFileOperations.moveToTrash(source, root: root)
                     }
+                    return nil
                 }
-                try await withTaskCancellationHandler { try await worker.value }
+                let createdDocument = try await withTaskCancellationHandler { try await worker.value }
                     onCancel: { worker.cancel() }
                 if let movePlan, needsPlan {
                     appliedMove = true
@@ -302,6 +306,7 @@ struct WorkspaceFileOperationSheet: View {
                 }
                 dismiss()
                 onComplete()
+                if let createdDocument { onCreateDocument?(createdDocument) }
             } catch {
                 // A stop requested by the user is not an error to display. Restored
                 // documents carry new metadata, so the plan is confirmed again before reuse.

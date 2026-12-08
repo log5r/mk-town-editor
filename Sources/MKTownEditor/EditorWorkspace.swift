@@ -183,7 +183,8 @@ struct EditorWorkspace: View {
     @EnvironmentObject private var workspaceStore: WorkspaceStore
     @EnvironmentObject private var layoutActivation: WorkspaceLayoutActivation
     @Environment(\.undoManager) private var undoManager
-    @Environment(\.openDocument) private var openDocument
+    @Environment(\.workspaceWindowCoordinator) private var workspaceCoordinator
+    @Environment(\.workspaceFolderSession) private var folderSession
     @Environment(\.openSettings) private var openSettings
     @StateObject private var editorModel = MarkdownEditorModel()
     @State private var sourceEditorSession = MarkdownEditorSession()
@@ -329,6 +330,8 @@ struct EditorWorkspace: View {
     private var encodingLoss: MarkdownEncodingLoss? { currentSaveWarnings?.encodingLoss }
     @State private var showingEncodingLoss = false
     @State private var workspaceViewActive = false
+    /// The folder whose files this window has shown on its own; see `revealFolderSidebarIfNeeded`.
+    @State private var revealedFolderSession: ObjectIdentifier?
     @State private var openBufferID = UUID()
 
     private var canEditDocument: Bool {
@@ -1460,6 +1463,7 @@ struct EditorWorkspace: View {
                     registerOpenBuffer(for: fileURL)
                 }
                 restorePosition(for: fileURL)
+                revealFolderSidebarIfNeeded()
             }
             analysisStore.update(source: document.text,
                                  dialect: settingsStore.markdownDialect(for: fileURL))
@@ -1484,10 +1488,6 @@ struct EditorWorkspace: View {
         }
         .onChange(of: externalConfiguration, initial: true) { _, configuration in
             guard let configuration else { return }
-            if configuration.showingWorkspace {
-                sidebarTab = .files
-                sidebarVisibility = .all
-            }
             if let location = configuration.editorLocation { applyExternalLocation(location) }
         }
         .onDisappear {
@@ -1656,6 +1656,7 @@ struct EditorWorkspace: View {
         .onChange(of: previewFirst) { _, _ in savePosition(for: fileURL) }
         // savePosition also records the sidebar; it used to be saved by a 3-second timer.
         .onChange(of: sidebarTab) { _, _ in schedulePositionSave() }
+        .onChange(of: folderSession.map(ObjectIdentifier.init)) { _, _ in revealFolderSidebarIfNeeded() }
         .onChange(of: sidebarVisibility) { _, _ in schedulePositionSave() }
         .onChange(of: analysisStore.snapshot.map { MarkdownSourceText($0.source) }) { _, _ in
             receiveCompletedAnalysis()
@@ -2094,212 +2095,63 @@ struct EditorWorkspace: View {
     }
 
     private var fileSidebar: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(workspaceStore.rootURL?.lastPathComponent ?? "フォルダ未選択")
-                    .font(.headline)
-                    .lineLimit(1)
-                Spacer()
-                Button("フォルダを開く…", systemImage: "folder.badge.plus") {
-                    workspaceStore.chooseFolder()
-                }
-                .labelStyle(.iconOnly)
-                .help("ワークスペースのフォルダを選ぶ")
-                Button("ファイル名で開く…", systemImage: "magnifyingglass") {
-                    showingQuickOpen = true
-                }
-                .labelStyle(.iconOnly)
-                .disabled(!isWorkspaceReadable)
-                .help("ファイル名で書類を探す")
-                Button("日付ノートを開く…", systemImage: "calendar") {
-                    showingDailyNote = true
-                }
-                .labelStyle(.iconOnly)
-                .disabled(!isWorkspaceReadable)
-                .help("日付ノートを開く")
-                Button("未完了のタスクを表示…", systemImage: "checklist") {
-                    showingWorkspaceTasks = true
-                }
-                .labelStyle(.iconOnly)
-                .disabled(!isWorkspaceReadable)
-                .help("未完了のタスクを表示")
-                if let root = workspaceStore.rootURL {
-                    Button("フォルダの編集設定", systemImage: "gearshape") {
-                        showingFolderSettings = true
-                    }
-                    .labelStyle(.iconOnly)
-                    .help("このフォルダの字下げ・添付先・Markdown構文")
-                    Menu {
-                        Button("新規Markdown書類…") { fileAction = .createDocument(root) }
-                        Button("新規フォルダ…") { fileAction = .createFolder(root) }
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .disabled(workspaceStore.isRootUnavailable)
-                    .help("ワークスペースに作成")
-                    Menu {
-                        Picker("並び順", selection: Binding(
-                            get: { workspaceStore.viewSettings.sortOrder },
-                            set: { workspaceStore.setSortOrder($0) }
-                        )) {
-                            ForEach(WorkspaceViewSettings.SortOrder.allCases, id: \.self) { value in
-                                Text(value.title).tag(value)
-                            }
-                        }
-                        Picker("表示", selection: Binding(
-                            get: { workspaceStore.viewSettings.filter },
-                            set: { workspaceStore.setFileFilter($0) }
-                        )) {
-                            ForEach(WorkspaceViewSettings.FileFilter.allCases, id: \.self) { value in
-                                Text(value.title).tag(value)
-                            }
-                        }
-                        Divider()
-                        Button("すべての拡張子") { workspaceStore.setExtensionFilter(nil) }
-                        ForEach(workspaceStore.availableExtensions, id: \.self) { ext in
-                            Button {
-                                workspaceStore.setExtensionFilter(ext)
-                            } label: {
-                                if workspaceStore.viewSettings.fileExtension == ext {
-                                    Label(".\(ext)", systemImage: "checkmark")
-                                } else {
-                                    Text(".\(ext)")
-                                }
-                            }
-                        }
-                        Divider()
-                        Button("タグ一覧…") { showingWorkspaceTags = true }
-                        Button("添付ファイルを確認…") { showingAttachmentAudit = true }
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease")
-                    }
-                    .disabled(workspaceStore.isRootUnavailable)
-                    .help("並び順とフィルター")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            if let failure = workspaceStore.rootUnavailableError {
-                rootUnavailableView(failure)
-            } else {
-                workspaceFileList
-            }
-        }
-        .overlay {
-            if workspaceStore.rootURL == nil {
-                ContentUnavailableView("フォルダを開く", systemImage: "folder",
-                                       description: Text("Markdown書類と添付を一覧できます"))
-                    .allowsHitTesting(false)
-            }
-        }
+        WorkspaceFileSidebar(currentDocumentURL: fileURL, selection: $selectedFileURL, actions: .init(
+            openNode: openWorkspaceFile,
+            fileAction: { fileAction = $0 },
+            quickOpen: { showingQuickOpen = true },
+            dailyNote: { showingDailyNote = true },
+            tasks: { showingWorkspaceTasks = true },
+            folderSettings: { showingFolderSettings = true },
+            tags: { showingWorkspaceTags = true },
+            attachmentAudit: { showingAttachmentAudit = true }))
     }
 
     private var isWorkspaceReadable: Bool {
         workspaceStore.rootURL != nil && !workspaceStore.isRootUnavailable
     }
 
-    /// ルートを読めないときに空の一覧を出さず、理由と対処を示す。
-    private func rootUnavailableView(_ failure: WorkspaceRootUnavailableError) -> some View {
-        ContentUnavailableView {
-            Label("フォルダにアクセスできません", systemImage: "folder.badge.questionmark")
-        } description: {
-            VStack(spacing: 6) {
-                Text(failure.localizedDescription)
-                Text(verbatim: failure.rootURL.path(percentEncoded: false))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-            }
-        } actions: {
-            Button("フォルダを選び直す…") { workspaceStore.chooseFolder() }
-            Button("再試行") { workspaceStore.refresh(force: true) }
-        }
-        .frame(maxHeight: .infinity)
-    }
-
-    private var workspaceFileList: some View {
-        VStack(spacing: 0) {
-            List(selection: Binding(get: { selectedFileURL ?? fileURL?.standardizedFileURL },
-                                    set: { selectedFileURL = $0 })) {
-                OutlineGroup(workspaceStore.visibleNodes, children: \.children) { node in
-                    if node.isDirectory {
-                        HStack {
-                            Label(node.name, systemImage: "folder")
-                            if isPinned(node) { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
-                        }
-                        .tag(node.url.standardizedFileURL)
-                    } else {
-                        HStack {
-                            Label(node.name, systemImage: node.isEditableDocument ? "doc.text" : "paperclip")
-                            if isPinned(node) { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
-                        }
-                        .activatesOnClick { openWorkspaceFile(node) }
-                        .tag(node.url.standardizedFileURL)
-                    }
-                }
-            }
-            .contextMenu(forSelectionType: URL.self) { urls in
-                if let url = urls.first, let node = workspaceNode(at: url) {
-                    fileContextActions(for: node)
-                }
-            } primaryAction: { urls in
-                guard ListKeyboardSelection.isKeyboardActivation else { return }
-                if let url = urls.first, let node = workspaceNode(at: url), !node.isDirectory {
-                    openWorkspaceFile(node)
-                }
-            }
-            .listStyle(.sidebar)
-            if workspaceStore.isTruncated {
-                Text("項目が多いため一部のみ表示しています")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-            }
-            if workspaceStore.skippedDirectoryCount > 0 {
-                Text("読み込めなかったフォルダ: \(workspaceStore.skippedDirectoryCount)件")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-            }
-        }
-    }
-
     private func openWorkspaceFile(_ node: WorkspaceNode) {
         Task {
             if node.isEditableDocument {
-                do { try await openDocument(at: node.url) }
-                catch { errorQueue.present(.workspaceOpen(error.localizedDescription)) }
+                do {
+                    try await openDocument(at: node.url)
+                    // The document opens in another tab or window. When the user comes back to this
+                    // one, its tree marks this window's own document, not the one opened from here.
+                    selectedFileURL = nil
+                } catch { errorQueue.present(.workspaceOpen(error.localizedDescription)) }
             } else if !NSWorkspace.shared.open(node.url) {
                 errorQueue.present(.workspaceOpen(String(localized: "添付ファイルを開けませんでした。")))
             }
         }
     }
 
-    private func workspaceNode(at url: URL) -> WorkspaceNode? {
-        WorkspaceNode.first(at: url, in: workspaceStore.visibleNodes)
+    /// Every action that opens another document goes through here. In a folder's window a
+    /// document of that folder opens as a tab of the same window; anything else opens on its own.
+    private func openDocument(at url: URL) async throws {
+        if let workspaceCoordinator {
+            try await workspaceCoordinator.openDocument(at: url, from: folderSession)
+        } else {
+            try await WorkspaceWindowCoordinator.openStandaloneDocument(at: url)
+        }
     }
 
-    @ViewBuilder
-    private func fileContextActions(for node: WorkspaceNode) -> some View {
-        Button(isPinned(node) ? "ピン留めを外す" : "ピン留め") {
-            workspaceStore.togglePin(node.url)
+    /// A window that is or becomes part of a folder shows the folder's files once, after its
+    /// saved position has been restored. Later changes by the user are left alone.
+    private func revealFolderSidebarIfNeeded() {
+        guard workspaceViewActive, let folderSession else { return }
+        let id = ObjectIdentifier(folderSession)
+        guard revealedFolderSession != id else { return }
+        revealedFolderSession = id
+        if focusMode.isActive { return }
+        sidebarTab = .files
+        sidebarVisibility = .all
+        // A window that joins its folder after it appeared, such as an untitled document from the
+        // tab bar's "+" button, gets the folder in an update that put the column visibility back
+        // (macOS 27.0.1). Show the column again once that update has finished.
+        DispatchQueue.main.async {
+            guard revealedFolderSession == id, !focusMode.isActive else { return }
+            sidebarVisibility = .all
         }
-        Divider()
-        if node.isDirectory {
-            Button("新規Markdown書類…") { fileAction = .createDocument(node.url) }
-            Button("新規フォルダ…") { fileAction = .createFolder(node.url) }
-            Divider()
-        }
-        Button("名前を変更…") { fileAction = .rename(node.url) }
-        Button("移動…") { fileAction = .move(node.url) }
-        Button("ゴミ箱へ移動…", role: .destructive) { fileAction = .trash(node.url) }
-    }
-
-    private func isPinned(_ node: WorkspaceNode) -> Bool {
-        guard let root = workspaceStore.rootURL else { return false }
-        return workspaceStore.viewSettings.isPinned(node.url, root: root)
     }
 
     private var outlineSidebar: some View {
@@ -4074,11 +3926,11 @@ enum WorkspacePresentedError: Identifiable, Equatable {
     }
 }
 
-/// Moves the shared workspace store's failure into the key window's alert. The store is shared
-/// by every document window, so only the key window takes it; if none is key, it waits until
-/// one is (#61). It reads the window state here so that switching windows does not
+/// Moves a workspace store's failure into the key window's alert. A folder's store is shared
+/// by the folder's tabs and its home window, so only the key window takes it; if none is key,
+/// it waits until one is (#61). It reads the window state here so that switching windows does not
 /// re-evaluate the whole workspace.
-private struct WorkspaceStoreErrorReceiver: ViewModifier {
+struct WorkspaceStoreErrorReceiver: ViewModifier {
     @ObservedObject var store: WorkspaceStore
     let present: (WorkspacePresentedError) -> Void
     @Environment(\.controlActiveState) private var controlActiveState

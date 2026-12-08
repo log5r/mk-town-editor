@@ -92,6 +92,11 @@
 		A10000000000000000000040 /* MarkdownExportPreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000040 /* MarkdownExportPreset.swift */; };
 		A10000000000000000000041 /* MarkdownExportPresetSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000041 /* MarkdownExportPresetSheet.swift */; };
 		A10000000000000000000042 /* WorkspaceFileIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000042 /* WorkspaceFileIndex.swift */; };
+		A1000000000000000000AE01 /* WorkspaceOpenDocumentRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE01 /* WorkspaceOpenDocumentRegistry.swift */; };
+		A1000000000000000000AE02 /* WorkspaceFolderLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE02 /* WorkspaceFolderLibrary.swift */; };
+		A1000000000000000000AE03 /* WorkspaceWindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE03 /* WorkspaceWindowCoordinator.swift */; };
+		A1000000000000000000AE04 /* WorkspaceFileSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE04 /* WorkspaceFileSidebar.swift */; };
+		A1000000000000000000AE05 /* WorkspaceFolderHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE05 /* WorkspaceFolderHomeView.swift */; };
 		A10000000000000000000043 /* WorkspaceQuickOpen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000043 /* WorkspaceQuickOpen.swift */; };
 		A10000000000000000000044 /* WorkspaceQuickOpenSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000044 /* WorkspaceQuickOpenSheet.swift */; };
 		A10000000000000000000045 /* WorkspaceFileOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000045 /* WorkspaceFileOperations.swift */; };
@@ -328,6 +333,11 @@
 		A20000000000000000000040 /* MarkdownExportPreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownExportPreset.swift; sourceTree = "<group>"; };
 		A20000000000000000000041 /* MarkdownExportPresetSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownExportPresetSheet.swift; sourceTree = "<group>"; };
 		A20000000000000000000042 /* WorkspaceFileIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileIndex.swift; sourceTree = "<group>"; };
+		A2000000000000000000AE01 /* WorkspaceOpenDocumentRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceOpenDocumentRegistry.swift; sourceTree = "<group>"; };
+		A2000000000000000000AE02 /* WorkspaceFolderLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFolderLibrary.swift; sourceTree = "<group>"; };
+		A2000000000000000000AE03 /* WorkspaceWindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceWindowCoordinator.swift; sourceTree = "<group>"; };
+		A2000000000000000000AE04 /* WorkspaceFileSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileSidebar.swift; sourceTree = "<group>"; };
+		A2000000000000000000AE05 /* WorkspaceFolderHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFolderHomeView.swift; sourceTree = "<group>"; };
 		A20000000000000000000043 /* WorkspaceQuickOpen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceQuickOpen.swift; sourceTree = "<group>"; };
 		A20000000000000000000044 /* WorkspaceQuickOpenSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceQuickOpenSheet.swift; sourceTree = "<group>"; };
 		A20000000000000000000045 /* WorkspaceFileOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileOperations.swift; sourceTree = "<group>"; };
@@ -581,6 +591,11 @@
 				A20000000000000000000040 /* MarkdownExportPreset.swift */,
 				A20000000000000000000041 /* MarkdownExportPresetSheet.swift */,
 				A20000000000000000000042 /* WorkspaceFileIndex.swift */,
+				A2000000000000000000AE01 /* WorkspaceOpenDocumentRegistry.swift */,
+				A2000000000000000000AE02 /* WorkspaceFolderLibrary.swift */,
+				A2000000000000000000AE03 /* WorkspaceWindowCoordinator.swift */,
+				A2000000000000000000AE04 /* WorkspaceFileSidebar.swift */,
+				A2000000000000000000AE05 /* WorkspaceFolderHomeView.swift */,
 				A20000000000000000000043 /* WorkspaceQuickOpen.swift */,
 				A20000000000000000000044 /* WorkspaceQuickOpenSheet.swift */,
 				A20000000000000000000045 /* WorkspaceFileOperations.swift */,
@@ -1060,6 +1075,11 @@
 				A10000000000000000000040 /* MarkdownExportPreset.swift in Sources */,
 				A10000000000000000000041 /* MarkdownExportPresetSheet.swift in Sources */,
 				A10000000000000000000042 /* WorkspaceFileIndex.swift in Sources */,
+				A1000000000000000000AE01 /* WorkspaceOpenDocumentRegistry.swift in Sources */,
+				A1000000000000000000AE02 /* WorkspaceFolderLibrary.swift in Sources */,
+				A1000000000000000000AE03 /* WorkspaceWindowCoordinator.swift in Sources */,
+				A1000000000000000000AE04 /* WorkspaceFileSidebar.swift in Sources */,
+				A1000000000000000000AE05 /* WorkspaceFolderHomeView.swift in Sources */,
 				A10000000000000000000043 /* WorkspaceQuickOpen.swift in Sources */,
 				A10000000000000000000044 /* WorkspaceQuickOpenSheet.swift in Sources */,
 				A10000000000000000000045 /* WorkspaceFileOperations.swift in Sources */,

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import CoreServices
 
@@ -89,35 +90,6 @@ struct WorkspaceRootUnavailableError: LocalizedError, Equatable, Sendable {
     }
 }
 
-private struct WorkspaceOpenBuffer {
-    let document: () -> MarkdownDocument
-    let isReadOnly: () -> Bool
-    let updateText: (String) -> Void
-}
-
-extension MarkdownDocument {
-    func matchesWorkspaceSnapshot(_ other: Self) -> Bool {
-        guard pendingEncodingData == other.pendingEncodingData, encoding == other.encoding, format == other.format,
-              text.utf8.elementsEqual(other.text.utf8) else { return false }
-        // For the same decoded text, UTF-16 BOMs and CP932 extension bytes can still differ.
-        return encoding == .utf8 || (try? encodedData()) == (try? other.encodedData())
-    }
-}
-
-enum WorkspaceOpenBufferError: LocalizedError {
-    case conflictingWindows(URL)
-    case readOnly(URL)
-
-    var errorDescription: String? {
-        switch self {
-        case let .conflictingWindows(url):
-            String(localized: "複数ウインドウの書類内容が一致しません: \(url.lastPathComponent)")
-        case let .readOnly(url):
-            String(localized: "読み取り専用の書類にあるリンクを更新できません: \(url.lastPathComponent)")
-        }
-    }
-}
-
 enum WorkspaceFileIndex {
     private static let supportedExtensions: Set<String> = [
         "md", "markdown", "txt", "png", "jpg", "jpeg", "gif", "webp",
@@ -182,6 +154,19 @@ enum WorkspaceFileIndex {
     }
 }
 
+/// Balances `startAccessingSecurityScopedResource()`. Access ends when the last reference goes
+/// away, so a store deallocated without `close()` does not leak the scope.
+private final class WorkspaceSecurityScope {
+    private let url: URL
+
+    init?(_ url: URL) {
+        guard url.startAccessingSecurityScopedResource() else { return nil }
+        self.url = url
+    }
+
+    deinit { url.stopAccessingSecurityScopedResource() }
+}
+
 /// One recursive event stream per workspace. Poll only if event monitoring cannot start.
 final class WorkspaceDirectoryMonitor: @unchecked Sendable {
     private var stream: FSEventStreamRef?
@@ -234,20 +219,6 @@ final class WorkspaceDirectoryMonitor: @unchecked Sendable {
     deinit { stop() }
 }
 
-/// Per-document revisions of open, possibly unsaved buffers. Kept out of `WorkspaceStore`'s
-/// published state because it changes on every keystroke: only views that read open-buffer
-/// contents (embedded documents) observe it, so typing does not re-evaluate every window that
-/// observes the workspace.
-@MainActor
-final class WorkspaceContentRevisions: ObservableObject {
-    @Published private(set) var values: [URL: Int] = [:]
-
-    /// A fixed instance for previews without a workspace; it never changes.
-    static let empty = WorkspaceContentRevisions()
-
-    func bump(_ key: URL) { values[key, default: 0] &+= 1 }
-}
-
 @MainActor
 final class WorkspaceStore: ObservableObject {
     @Published private(set) var rootURL: URL?
@@ -274,15 +245,6 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var documentURLs: [URL] = []
     @Published private(set) var documentIndex = WorkspaceDocumentIndex(documents: [])
     @Published private(set) var fileSystemRevision = 0
-    /// Observed only by embedded document views; see `WorkspaceContentRevisions`.
-    let contentRevisions = WorkspaceContentRevisions()
-    var openBufferRevisions: [URL: Int] { contentRevisions.values }
-
-    func openBufferDidChange(for url: URL) {
-        // Registration resolves aliases once; typing must not perform filesystem I/O.
-        guard let key = openBufferKeys[url.standardizedFileURL] else { return }
-        contentRevisions.bump(key)
-    }
     @Published private(set) var isTruncated = false
     /// 列挙できなかったサブフォルダの数。
     @Published private(set) var skippedDirectoryCount = 0
@@ -296,163 +258,91 @@ final class WorkspaceStore: ObservableObject {
     }
     private var displayGeneration = 0
     private var displayTask: Task<Void, Never>?
+    /// The registry's locks, mirrored so views that observe this store re-evaluate
+    /// `isDocumentLocked` when another store sharing the registry takes or releases a lock.
     @Published private(set) var lockedDocumentPaths: Set<String> = []
 
+    /// 開いている書類と未保存のバッファー。同じ登録簿を渡したストアの間で共有する。
+    let openDocumentRegistry: WorkspaceOpenDocumentRegistry
+    /// ファイル一覧で開いているフォルダ。フォルダのウインドウの全タブが同じ展開状態を表示する。
+    /// 開閉のたびに書類ウインドウ全体を再評価しないよう、ストアとは別に公開する。
+    let treeExpansion = WorkspaceTreeExpansion()
+    private var lockSubscription: AnyCancellable?
     private let defaults: UserDefaults
-    private let bookmarkKey = "workspaceFolderBookmark"
-    private var hasSecurityScope = false
+    private var securityScope: WorkspaceSecurityScope?
     private var generation = 0
     private var isRefreshing = false
     private var refreshPending = false
+    /// `close()` の後は真。フォルダのセッションが終わったことをテストで確かめる。
+    private(set) var isClosed = false
     private var directoryMonitor: WorkspaceDirectoryMonitor?
     private var lastRefresh = Date.distantPast
-    private var openDocuments: [URL: Int] = [:]
-    private var openBuffers: [URL: [UUID: WorkspaceOpenBuffer]] = [:]
-    private var openBufferKeys: [URL: URL] = [:]
-    private var documentLocks: [UUID: Set<String>] = [:]
 
-    var openDocumentURLs: [URL] { Array(openDocuments.keys) }
+    // Open documents live in the shared registry. These forwarders keep the store's API so
+    // callers do not need to know whether the registry is shared.
+
+    /// Observed only by embedded document views; see `WorkspaceContentRevisions`.
+    /// The registry's single instance, so typing does not publish through this store.
+    var contentRevisions: WorkspaceContentRevisions { openDocumentRegistry.contentRevisions }
+    var openBufferRevisions: [URL: Int] { openDocumentRegistry.openBufferRevisions }
+    /// Includes documents outside this store's root when the registry is shared;
+    /// consumers filter by root or check membership of specific files.
+    var openDocumentURLs: [URL] { openDocumentRegistry.openDocumentURLs }
+
+    func openBufferDidChange(for url: URL) { openDocumentRegistry.openBufferDidChange(for: url) }
 
     func registerOpenBuffer(id: UUID, url: URL, document: @escaping () -> MarkdownDocument,
                             isReadOnly: @escaping () -> Bool = { false },
                             updateText: @escaping (String) -> Void) {
-        let key = url.resolvingSymlinksInPath().standardizedFileURL
-        openBufferKeys[url.standardizedFileURL] = key
-        openBuffers[key, default: [:]][id] = WorkspaceOpenBuffer(
-            document: document, isReadOnly: isReadOnly, updateText: updateText)
-        openBufferDidChange(for: url)
+        openDocumentRegistry.registerOpenBuffer(id: id, url: url, document: document,
+                                                isReadOnly: isReadOnly, updateText: updateText)
     }
 
     func unregisterOpenBuffer(id: UUID, url: URL) {
-        let key = openBufferKeys[url.standardizedFileURL] ?? url.resolvingSymlinksInPath().standardizedFileURL
-        guard openBuffers[key]?.removeValue(forKey: id) != nil else { return }
-        openBufferDidChange(for: url)
-        if openBuffers[key]?.isEmpty == true {
-            openBuffers.removeValue(forKey: key)
-            openBufferKeys = openBufferKeys.filter { $0.value != key }
-        }
+        openDocumentRegistry.unregisterOpenBuffer(id: id, url: url)
     }
 
     func openBufferSnapshots(under root: URL? = nil, including requested: Set<URL>? = nil) throws -> [URL: Data] {
-        // Consumers that only read the editor text must see unsaved characters, even when
-        // the on-disk encoding cannot represent them. The BOM overrides a legacy charset declaration.
-        try openBufferDocuments(under: root, including: requested).mapValues {
-            Data([0xEF, 0xBB, 0xBF]) + Data($0.text.utf8)
-        }
+        try openDocumentRegistry.openBufferSnapshots(under: root, including: requested)
     }
 
     func openBufferDocuments(under root: URL? = nil, including requested: Set<URL>? = nil) throws -> [URL: MarkdownDocument] {
-        var result: [URL: MarkdownDocument] = [:]
-        let rootPath = root?.resolvingSymlinksInPath().standardizedFileURL.path
-        for (url, buffers) in openBuffers {
-            guard requested?.contains(url) != false else { continue }
-            if let rootPath {
-                let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-                guard url.path.hasPrefix(prefix) else { continue }
-            }
-            // Swift 6.4.2 crashes in Release IR generation for first?.document().
-            // Unwrap the buffer before calling the closure that returns the document.
-            var iterator = buffers.values.makeIterator()
-            guard let firstBuffer = iterator.next() else { continue }
-            let first = firstBuffer.document()
-            guard first.pendingEncodingData == nil else { throw MarkdownEncodingError.cannotDecode }
-            while let buffer = iterator.next() {
-                let other = buffer.document()
-                guard first.matchesWorkspaceSnapshot(other) else {
-                    throw WorkspaceOpenBufferError.conflictingWindows(url)
-                }
-            }
-            result[url] = first
-        }
-        return result
+        try openDocumentRegistry.openBufferDocuments(under: root, including: requested)
     }
 
     func validateOpenBuffers(in plan: WorkspaceMovePlan, allowAppliedData: Bool = false) throws {
-        let rootPath = plan.rootURL.path
-        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        let currentKeys = Set(openBuffers.keys.filter {
-            $0.path.hasPrefix(rootPrefix)
-        })
-        guard currentKeys == Set(plan.inspectedOpenDocuments.keys) else {
-            throw WorkspaceFileOperationError.workspaceChanged
-        }
-        for (url, expected) in plan.inspectedOpenDocuments {
-            let updated = plan.changes.first { $0.oldURL == url && $0.linkCount > 0 }?.updatedData
-            guard let buffers = openBuffers[url], !buffers.isEmpty else {
-                throw WorkspaceFileOperationError.openDocumentChanged(url)
-            }
-            if updated != nil, buffers.values.contains(where: { $0.isReadOnly() }) {
-                throw WorkspaceOpenBufferError.readOnly(url)
-            }
-            for buffer in buffers.values {
-                let document = buffer.document()
-                if expected.matchesWorkspaceSnapshot(document) { continue }
-                guard allowAppliedData, let updated, document.encoding == expected.encoding,
-                      (try? document.encodedData()) == updated else {
-                    throw WorkspaceFileOperationError.openDocumentChanged(url)
-                }
-            }
-        }
+        try openDocumentRegistry.validateOpenBuffers(in: plan, allowAppliedData: allowAppliedData)
     }
 
     func applyOpenBufferChanges(in plan: WorkspaceMovePlan) throws {
-        try validateOpenBuffers(in: plan, allowAppliedData: true)
-        for change in plan.changes {
-            guard let updated = change.updatedOpenText, change.linkCount > 0,
-                  let buffers = openBuffers[change.oldURL] else { continue }
-            for buffer in buffers.values {
-                buffer.updateText(updated)
-            }
-        }
+        try openDocumentRegistry.applyOpenBufferChanges(in: plan)
     }
 
     func lockOpenDocuments(in plan: WorkspaceMovePlan) -> UUID {
-        let id = UUID()
-        documentLocks[id] = Set(plan.inspectedOpenDocuments.keys.map(\.path))
-        lockedDocumentPaths = documentLocks.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-        return id
+        openDocumentRegistry.lockOpenDocuments(in: plan)
     }
 
-    func unlockOpenDocuments(_ id: UUID) {
-        documentLocks.removeValue(forKey: id)
-        lockedDocumentPaths = documentLocks.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-    }
+    func unlockOpenDocuments(_ id: UUID) { openDocumentRegistry.unlockOpenDocuments(id) }
 
-    func isDocumentLocked(_ url: URL?) -> Bool {
-        guard !lockedDocumentPaths.isEmpty, let url else { return false }
-        let key = openBufferKeys[url.standardizedFileURL] ?? url.resolvingSymlinksInPath().standardizedFileURL
-        return lockedDocumentPaths.contains(key.path)
-    }
+    func isDocumentLocked(_ url: URL?) -> Bool { openDocumentRegistry.isDocumentLocked(url) }
 
-    func isDocumentReadOnly(_ url: URL) -> Bool {
-        let key = openBufferKeys[url.standardizedFileURL] ?? url.resolvingSymlinksInPath().standardizedFileURL
-        guard let buffers = openBuffers[key] else { return false }
-        return buffers.values.contains { $0.isReadOnly() }
-    }
+    func isDocumentReadOnly(_ url: URL) -> Bool { openDocumentRegistry.isDocumentReadOnly(url) }
 
-    func registerOpenDocument(_ url: URL) {
-        let url = url.resolvingSymlinksInPath().standardizedFileURL
-        openDocuments[url, default: 0] += 1
-    }
+    func registerOpenDocument(_ url: URL) { openDocumentRegistry.registerOpenDocument(url) }
 
-    func unregisterOpenDocument(_ url: URL) {
-        let url = url.resolvingSymlinksInPath().standardizedFileURL
-        guard let count = openDocuments[url] else { return }
-        if count <= 1 { openDocuments.removeValue(forKey: url) }
-        else { openDocuments[url] = count - 1 }
-    }
+    func unregisterOpenDocument(_ url: URL) { openDocumentRegistry.unregisterOpenDocument(url) }
 
-    init(defaults: UserDefaults = .standard) {
+    /// - Parameter openDocuments: 省略するとこのストア専用の登録簿を作る。
+    /// ルートは持たずに始まる。開くフォルダは `WorkspaceWindowCoordinator` が `setRoot(_:)` で決める。
+    init(defaults: UserDefaults = .standard,
+         openDocuments: WorkspaceOpenDocumentRegistry = WorkspaceOpenDocumentRegistry()) {
         self.defaults = defaults
-        guard let data = defaults.data(forKey: bookmarkKey),
-              let restored = Self.restoreBookmark(data) else { return }
-        // 読めないフォルダも黙って捨てず、ルートとして開いて利用不可の状態を表示する。
-        setRoot(restored.url)
-        // 移動や名前変更で古くなったブックマークは、フォルダがあれば作り直す。
-        // 無い場合は元のブックマークを残し、ボリュームが戻った次回の起動で解決できるようにする。
-        if restored.isStale, FileManager.default.fileExists(atPath: restored.url.path) {
-            do { try saveBookmark(for: restored.url) }
-            catch { errorMessage = error.localizedDescription }
+        openDocumentRegistry = openDocuments
+        lockedDocumentPaths = openDocuments.lockedDocumentPaths
+        // Forward lock changes only. Content revisions change on every keystroke and must not
+        // re-evaluate every view that observes this store.
+        lockSubscription = openDocuments.$lockedDocumentPaths.dropFirst().sink { [weak self] paths in
+            MainActor.assumeIsolated { self?.lockedDocumentPaths = paths }
         }
     }
 
@@ -473,33 +363,17 @@ final class WorkspaceStore: ObservableObject {
         return (URL(fileURLWithPath: path, isDirectory: true), false)
     }
 
-    func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "開く")
-        if let rootURL { panel.directoryURL = rootURL.deletingLastPathComponent() }
-        panel.beginAttached { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            self?.openFolder(at: url)
-        }
-    }
+    /// ストアの外で起きたフォルダの失敗を、このフォルダのウインドウの警告に出す。
+    func reportError(_ message: String) { errorMessage = message }
 
-    func openFolder(at url: URL) {
-        setRoot(url)
-        do { try saveBookmark(for: url) }
-        catch { errorMessage = error.localizedDescription }
-    }
-
-    private func saveBookmark(for url: URL) throws {
+    /// フォルダのブックマークを作る。セキュリティスコープ付きを優先し、作れないときは通常のものにする。
+    static func bookmarkData(for url: URL) throws -> Data {
         let data = try? url.bookmarkData(options: [.withSecurityScope],
                                          includingResourceValuesForKeys: nil,
                                          relativeTo: nil)
-        let bookmark = try data ?? url.bookmarkData(options: [],
-                                                    includingResourceValuesForKeys: nil,
-                                                    relativeTo: nil)
-        defaults.set(bookmark, forKey: bookmarkKey)
+        return try data ?? url.bookmarkData(options: [],
+                                            includingResourceValuesForKeys: nil,
+                                            relativeTo: nil)
     }
 
     /// ルートが読めない間だけ読み直す。アプリが前面に戻ったときやボリュームのマウント時に呼ぶ。
@@ -511,8 +385,11 @@ final class WorkspaceStore: ObservableObject {
         let url = url.resolvingSymlinksInPath().standardizedFileURL
         directoryMonitor?.stop()
         directoryMonitor = nil
-        if hasSecurityScope { rootURL?.stopAccessingSecurityScopedResource() }
-        hasSecurityScope = url.startAccessingSecurityScopedResource()
+        // Release the previous root's access before starting the new one.
+        securityScope = nil
+        securityScope = WorkspaceSecurityScope(url)
+        isClosed = false
+        if rootURL != url { treeExpansion.removeAll() }
         rootURL = url
         if let data = defaults.data(forKey: settingsKey(for: url)),
            let saved = try? JSONDecoder().decode(WorkspaceViewSettings.self, from: data) {
@@ -534,10 +411,30 @@ final class WorkspaceStore: ObservableObject {
         refreshPending = false
         fileSystemRevision &+= 1
         directoryMonitor = WorkspaceDirectoryMonitor(root: url) { [weak self] in
-            self?.fileSystemRevision &+= 1
-            self?.refresh(force: true)
+            // An event queued before close() must not publish for a closed root.
+            guard let self, !self.isClosed else { return }
+            self.fileSystemRevision &+= 1
+            self.refresh(force: true)
         }
         refresh()
+    }
+
+    /// ルートの寿命を終える。フォルダの監視とアクセス権を手放し、実行中の読み込みや表示の更新を
+    /// 捨てて、以後は何も公開しない。共有の登録簿には触れない。何度呼んでもよい。
+    /// 公開済みの値（`rootURL` や一覧）は残すので、閉じる途中のウインドウの表示は変わらない。
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        directoryMonitor?.stop()
+        directoryMonitor = nil
+        securityScope = nil
+        displayTask?.cancel()
+        displayTask = nil
+        displayGeneration += 1
+        // An in-flight scan compares its generation before publishing.
+        generation += 1
+        isRefreshing = false
+        refreshPending = false
     }
 
     func clearError() { errorMessage = nil }
@@ -552,7 +449,7 @@ final class WorkspaceStore: ObservableObject {
         displayGeneration += 1
         let requested = displayGeneration
         displayTask?.cancel()
-        guard let rootURL else { return }
+        guard !isClosed, let rootURL else { return }
         let nodes = nodes
         let settings = viewSettings
         let existingIndex = documentURLs == urls ? documentIndex : nil
@@ -616,7 +513,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func refresh(force: Bool = false) {
-        guard let rootURL else { return }
+        guard !isClosed, let rootURL else { return }
         if isRefreshing {
             if force { refreshPending = true }
             return
