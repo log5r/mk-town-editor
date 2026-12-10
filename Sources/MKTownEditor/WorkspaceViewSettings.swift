@@ -36,7 +36,7 @@ struct WorkspaceViewSettings: Codable, Equatable, Sendable {
     }
 
     func isPinned(_ url: URL, root: URL) -> Bool {
-        pinnedPaths.contains(relativePath(url, root: root))
+        !pinnedPaths.isEmpty && pinnedPaths.contains(relativePath(url, root: root))
     }
 
     mutating func togglePin(_ url: URL, root: URL) {

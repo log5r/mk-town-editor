@@ -47,17 +47,6 @@ final class ListKeyboardSelectionTests: XCTestCase {
         XCTAssertFalse(ListKeyboardSelection.isPointerEvent(nil))
     }
 
-    func testFindsNestedWorkspaceNodeBySelectedURL() {
-        let root = URL(fileURLWithPath: "/tmp/workspace")
-        let nested = WorkspaceNode(url: root.appendingPathComponent("a/b.md"), name: "b.md", children: nil)
-        let nodes = [
-            WorkspaceNode(url: root.appendingPathComponent("top.md"), name: "top.md", children: nil),
-            WorkspaceNode(url: root.appendingPathComponent("a"), name: "a", children: [nested])
-        ]
-        XCTAssertEqual(WorkspaceNode.first(at: URL(fileURLWithPath: "/tmp/workspace/a/./b.md"), in: nodes), nested)
-        XCTAssertNil(WorkspaceNode.first(at: root.appendingPathComponent("missing.md"), in: nodes))
-    }
-
     func testKeyboardNavigationLeavesFocusInTheList() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                               styleMask: [.titled], backing: .buffered, defer: false)

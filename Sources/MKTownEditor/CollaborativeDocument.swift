@@ -55,6 +55,8 @@ struct CollaborativeDocument: Codable, Equatable {
     private var indexByID: [AtomID: Int] = [:]
     private var visibleCache: [Atom]?
     private var textCache: String?
+    /// Observes full order traversals of this replica, including cache misses on reads.
+    var onFullTraversal: (@Sendable () -> Void)?
 
     private enum CodingKeys: String, CodingKey {
         case roomID, siteID, clock, atoms, comments, deletedBeforeArrival
@@ -111,6 +113,7 @@ struct CollaborativeDocument: Codable, Equatable {
 
     /// 木を辿って表示順を求める。リモートの変更を適用した後だけ使う。
     func orderedVisibleAtoms() -> [Atom] {
+        onFullTraversal?()
         var children: [AtomID?: [Atom]] = [:]
         for atom in atoms { children[atom.after, default: []].append(atom) }
         var stack = (children[nil] ?? []).sorted { $0.id < $1.id }

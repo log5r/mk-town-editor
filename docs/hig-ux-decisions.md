@@ -26,7 +26,7 @@ Human Interface Guidelinesから外れていたUXを2026-10に直した。各項
 
 ## 一覧の選択（#26）
 
-サイドバーとパレット系シートの一覧は `List(selection:)` にした。
+サイドバーとパレット系シートの一覧は `List(selection:)` にした。 ファイル一覧は #163 で AppKit の `NSOutlineView` に移し、単一クリックと Return でファイルを開く操作を引き継いだ。[多数のファイルを含むフォルダの展開](folder-windows.md#多数のファイルを含むフォルダの展開)
 
 - 矢印キーは選択を動かすだけ。アウトラインは選択した見出しへ本文を移動するが、フォーカスは一覧に残す（`navigate(to:focusesEditor: false)`）。連続したプレビューは「戻る」の履歴に1件だけ記録する（`NavigationHistory.recordPreview`）。見出しを10個送っても、「戻る」は送り始める前の位置へ1回で戻る。連続かどうかは、起点が直前のプレビュー先と同じかで判定する。途中でエディタのキャレットを動かすと、次のプレビューは新しい連続移動として起点を記録する。
 - クリックは行の `activatesOnClick`（`simultaneousGesture` のタップ）で確定する。選択済みの行をもう一度クリックした場合も動く。選択のバインディングはクリックによる変更を無視し、二重に実行しない（`ListKeyboardSelection.isPointerEvent`）。

@@ -103,13 +103,196 @@ final class WorkspaceFileSidebarTests: XCTestCase {
         XCTAssertEqual(secondOutline.numberOfRows, 4)
     }
 
-    func testCollapsingWithTheKeyboardUpdatesTheSharedExpansion() async throws {
-        let root = base.appendingPathComponent("keys")
-        _ = try write("# note", to: root.appendingPathComponent("part/note.md"))
+    func testExpandingLargeFolderOnlyBuildsLabelsForVisibleItems() async throws {
+        let folder = base.appendingPathComponent("notes", isDirectory: true)
+        let count = 10_000
+        let children = (0..<count).map { index in
+            let name = "note-\(index).md"
+            return WorkspaceNode(url: folder.appendingPathComponent(name, isDirectory: false),
+                                 name: name, children: nil)
+        }
+        let nodes = [WorkspaceNode(url: folder, name: "notes", children: children)]
+        let expansion = WorkspaceTreeExpansion()
+        var settings = WorkspaceViewSettings()
+        settings.togglePin(children[0].url, root: base)
+        var labelsChecked = 0
+        let controller = NSHostingController(rootView:
+            WorkspaceFileOutline(tree: WorkspaceOutlineTree(nodes), expansion: expansion, selection: .constant(nil),
+                                 pinnedPaths: settings.pinnedPaths, isPinned: { node in
+                                     labelsChecked += 1
+                                     return settings.isPinned(node.url, root: self.base)
+                                 }, togglePin: { _ in }, open: { _ in }, fileAction: { _ in })
+            .frame(width: 280, height: 400))
+        let window = NSWindow(contentViewController: controller)
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        try await settle(controller.view)
+        let outline = try XCTUnwrap(descendants(of: controller.view, as: NSOutlineView.self).first)
+        XCTAssertEqual(outline.numberOfRows, 1)
+        labelsChecked = 0
+        let start = ContinuousClock.now
+        expansion.setExpanded(true, for: folder)
+        try await waitUntil {
+            controller.view.layoutSubtreeIfNeeded()
+            return outline.numberOfRows == count + 1
+        }
+        print("Sidebar expansion (\(count) files): \(start.duration(to: .now)), \(labelsChecked) labels")
+        XCTAssertEqual(outline.numberOfRows, count + 1)
+        let lastItem = try XCTUnwrap(outline.item(atRow: count) as? WorkspaceOutlineTree.Item)
+        XCTAssertEqual(lastItem.node.id, children.last?.id)
+        XCTAssertGreaterThan(labelsChecked, 0)
+        XCTAssertLessThan(labelsChecked, count / 10, "expansion should only prepare labels near the viewport")
+
+        expansion.setExpanded(false, for: folder)
+        try await waitUntil { outline.numberOfRows == 1 }
+        XCTAssertEqual(outline.numberOfRows, 1)
+        expansion.setExpanded(true, for: folder)
+        try await waitUntil { outline.numberOfRows == count + 1 }
+        XCTAssertTrue(outline.item(atRow: count) as? WorkspaceOutlineTree.Item === lastItem,
+                      "reopening an indexed folder must reuse its child items")
+    }
+
+    func testReloadingFilteredTreeRestoresNestedExpansionAndSelectionByPath() async throws {
+        let root = base.appendingPathComponent("filter")
+        let note = try write("# one", to: root.appendingPathComponent("part/chapter/one.md"))
+        _ = try write("", to: root.appendingPathComponent("part/chapter/two.png"))
+        let hidden = root.appendingPathComponent("part/filtered", isDirectory: true)
+        let sibling = root.appendingPathComponent("part-two", isDirectory: true)
+        _ = try write("", to: hidden.appendingPathComponent("hidden.md"))
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
         let store = WorkspaceStore(defaults: try makeDefaults())
         store.setRoot(root)
         defer { store.close() }
         try await waitUntil { !store.visibleNodes.isEmpty }
+
+        let selection = note.deletingLastPathComponent().appendingPathComponent("./one.md")
+        let controller = NSHostingController(rootView:
+            WorkspaceFileSidebar(currentDocumentURL: note, selection: .constant(selection),
+                                 actions: .init(openNode: { _ in }, fileAction: { _ in }))
+                .environmentObject(store).frame(width: 280, height: 400))
+        let window = NSWindow(contentViewController: controller)
+        defer { window.close() }
+        try await settle(controller.view)
+        let outline = try XCTUnwrap(descendants(of: controller.view, as: NSOutlineView.self).first)
+        XCTAssertEqual(outline.numberOfRows, 6)
+        func selectedName() -> String? {
+            (outline.item(atRow: outline.selectedRow) as? WorkspaceOutlineTree.Item)?.node.name
+        }
+        XCTAssertEqual(selectedName(), "one.md")
+        store.setFileFilter(.attachments)
+        try await waitUntil { outline.numberOfRows == 3 }
+        XCTAssertEqual(outline.numberOfRows, 3)
+        XCTAssertEqual(outline.selectedRow, -1)
+
+        // Refresh the index while the parent is closed. Reopening it should also
+        // restore the remembered child folder, now with the refreshed contents.
+        let parent = try XCTUnwrap(outline.item(atRow: 0))
+        outline.collapseItem(parent, collapseChildren: false)
+        try await waitUntil { outline.numberOfRows == 1 }
+        let chapter = root.appendingPathComponent("part/chapter", isDirectory: true)
+        XCTAssertTrue(store.treeExpansion.isExpanded(chapter), "closing the parent preserves nested disclosure")
+        XCTAssertFalse(store.treeExpansion.isExpanded(root.appendingPathComponent("part")))
+        let previousTree = store.visibleTree
+        store.setFileFilter(.all)
+        try await waitUntil { store.visibleTree !== previousTree }
+        try await settle(controller.view)
+        XCTAssertEqual(outline.numberOfRows, 2)
+        outline.expandItem(outline.item(atRow: 0))
+        XCTAssertTrue(store.treeExpansion.isExpanded(root.appendingPathComponent("part")))
+        XCTAssertTrue(store.treeExpansion.isExpanded(chapter))
+        try await waitUntil {
+            controller.view.layoutSubtreeIfNeeded()
+            return outline.numberOfRows == 6
+        }
+        XCTAssertEqual(outline.numberOfRows, 6)
+        XCTAssertEqual(selectedName(), "one.md")
+
+        // Filtered-out folders can have remembered paths but no item to notify AppKit.
+        store.treeExpansion.setExpanded(true, for: hidden)
+        store.treeExpansion.setExpanded(true, for: sibling)
+        store.setFileFilter(.attachments)
+        try await waitUntil { outline.numberOfRows == 3 }
+        XCTAssertEqual(outline.numberOfRows, 3)
+        outline.collapseItem(outline.item(atRow: 0), collapseChildren: true)
+        XCTAssertFalse(store.treeExpansion.isExpanded(chapter))
+        XCTAssertFalse(store.treeExpansion.isExpanded(hidden))
+        XCTAssertTrue(store.treeExpansion.isExpanded(sibling))
+    }
+
+    func testRefreshingAnExpandedFolderKeepsItsScrollPosition() async throws {
+        let root = base.appendingPathComponent("scroll")
+        let folder = root.appendingPathComponent("notes")
+        let note = try write("", to: folder.appendingPathComponent("note.md"))
+        for number in 0..<100 {
+            _ = try write("", to: folder.appendingPathComponent("image-\(number).png"))
+        }
+        let store = WorkspaceStore(defaults: try makeDefaults())
+        store.setRoot(root)
+        defer { store.close() }
+        try await waitUntil { store.visibleNodes.first?.children?.count == 101 }
+        let controller = NSHostingController(rootView:
+            WorkspaceFileSidebar(currentDocumentURL: note, selection: .constant(nil),
+                                 actions: .init(openNode: { _ in }, fileAction: { _ in }))
+                .environmentObject(store).frame(width: 280, height: 400))
+        let window = NSWindow(contentViewController: controller)
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        try await settle(controller.view)
+        let outline = try XCTUnwrap(descendants(of: controller.view, as: NSOutlineView.self).first)
+        for (index, filter) in [WorkspaceViewSettings.FileFilter.all, .attachments].enumerated() {
+            store.setFileFilter(filter)
+            let expectedSelection = filter == .all
+            try await waitUntil { (outline.selectedRow >= 0) == expectedSelection }
+            XCTAssertEqual(outline.selectedRow >= 0, expectedSelection)
+            outline.scrollRowToVisible(90)
+            let origin = outline.visibleRect.minY
+            XCTAssertGreaterThan(origin, 0)
+            let expectedRows = outline.numberOfRows + 1
+            _ = try write("", to: folder.appendingPathComponent("image-new-\(index).png"))
+            store.refresh(force: true)
+            try await waitUntil { outline.numberOfRows == expectedRows }
+            XCTAssertEqual(outline.numberOfRows, expectedRows)
+            XCTAssertEqual(outline.visibleRect.minY, origin, accuracy: 1)
+        }
+    }
+
+    func testPinningWithoutReorderingUpdatesTheDisplayedCell() async throws {
+        let root = base.appendingPathComponent("pins")
+        let note = try write("", to: root.appendingPathComponent("note.md"))
+        let store = WorkspaceStore(defaults: try makeDefaults())
+        store.setRoot(root)
+        defer { store.close() }
+        try await waitUntil { store.visibleNodes.count == 1 }
+        let tree = store.visibleTree
+        let controller = NSHostingController(rootView:
+            WorkspaceFileSidebar(currentDocumentURL: nil, selection: .constant(nil),
+                                 actions: .init(openNode: { _ in }, fileAction: { _ in }))
+                .environmentObject(store).frame(width: 280, height: 400))
+        let window = NSWindow(contentViewController: controller)
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        try await settle(controller.view)
+        let outline = try XCTUnwrap(descendants(of: controller.view, as: NSOutlineView.self).first)
+        func pinLabel() -> String? {
+            outline.view(atColumn: 0, row: 0, makeIfNecessary: true)?.accessibilityValue() as? String
+        }
+        XCTAssertNil(pinLabel())
+        store.togglePin(note)
+        try await waitUntil { pinLabel() == String(localized: "ピン留め") }
+        XCTAssertEqual(pinLabel(), String(localized: "ピン留め"))
+        XCTAssertTrue(store.visibleTree === tree)
+    }
+
+    func testCollapsingWithTheKeyboardUpdatesTheSharedExpansion() async throws {
+        let root = base.appendingPathComponent("keys")
+        _ = try write("# note", to: root.appendingPathComponent("part/note.md"))
+        let pinned = try write("# pinned", to: root.appendingPathComponent("pinned.md"))
+        _ = try write("# last", to: root.appendingPathComponent("last.md"))
+        let store = WorkspaceStore(defaults: try makeDefaults())
+        store.setRoot(root)
+        defer { store.close() }
+        store.togglePin(pinned)
+        try await waitUntil { store.visibleNodes.map(\.name) == ["pinned.md", "part", "last.md"] }
         var opened: [URL] = []
         let controller = NSHostingController(rootView: AnyView(
             WorkspaceFileSidebar(currentDocumentURL: nil, selection: .constant(nil),
@@ -121,9 +304,9 @@ final class WorkspaceFileSidebarTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         try await settle(controller.view)
         let outline = try XCTUnwrap(descendants(of: controller.view, as: NSOutlineView.self).first)
-        XCTAssertEqual(outline.numberOfRows, 1)
+        XCTAssertEqual(outline.numberOfRows, 3)
         window.makeFirstResponder(outline)
-        outline.selectRowIndexes([0], byExtendingSelection: false)
+        outline.selectRowIndexes([1], byExtendingSelection: false)
 
         func press(_ characters: String, keyCode: UInt16) throws {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -135,19 +318,19 @@ final class WorkspaceFileSidebarTests: XCTestCase {
         try await settle(controller.view)
         XCTAssertTrue(store.treeExpansion.isExpanded(root.appendingPathComponent("part")),
                       "→ expands the folder through the shared state")
-        XCTAssertEqual(outline.numberOfRows, 2)
+        XCTAssertEqual(outline.numberOfRows, 4)
 
-        outline.selectRowIndexes([1], byExtendingSelection: false)
+        outline.selectRowIndexes([2], byExtendingSelection: false)
         try press("\r", keyCode: 36)
         try await settle(controller.view)
         XCTAssertEqual(opened.map(\.lastPathComponent), ["note.md"], "Return opens the selected document")
 
         // The test's selection binding is constant, so SwiftUI clears the row selection on update.
-        outline.selectRowIndexes([0], byExtendingSelection: false)
+        outline.selectRowIndexes([1], byExtendingSelection: false)
         try press(String(UnicodeScalar(NSLeftArrowFunctionKey)!), keyCode: 123)
         try await settle(controller.view)
         XCTAssertFalse(store.treeExpansion.isExpanded(root.appendingPathComponent("part")))
-        XCTAssertEqual(outline.numberOfRows, 1)
+        XCTAssertEqual(outline.numberOfRows, 3)
     }
 
     func testStandaloneSidebarOffersToOpenAFolderAndListsRecentFolders() async throws {
