@@ -104,44 +104,32 @@ final class DocumentStatisticsTests: XCTestCase {
     }
 
     func testScanObservingCancellationThrowsOnceTheTaskIsCancelled() async throws {
-        let text = String(repeating: "word ", count: DocumentStatistics.cancellationCheckInterval)
-        let completed = try await Task.detached { try DocumentStatistics.scanObservingCancellation(text) }.value
-        XCTAssertEqual(completed, DocumentStatistics(text: text))
+        let text = "word "
+        XCTAssertEqual(try DocumentStatistics.scanObservingCancellation(text), DocumentStatistics(text: text))
 
-        let cancelled = Task.detached {
-            await withUnsafeContinuation { continuation in continuation.resume() }
-            return Result { try DocumentStatistics.scanObservingCancellation(text) }
-        }
-        cancelled.cancel()
-        let result = await cancelled.value
-        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
-
-        let selection = Task.detached {
-            Result { try DocumentStatistics.selectionObservingCancellation(
-                in: text, ranges: [NSRange(location: 0, length: 5)]) }
-        }
-        selection.cancel()
-        let selectionResult = await selection.value
-        XCTAssertThrowsError(try selectionResult.get()) { XCTAssertTrue($0 is CancellationError) }
+        try await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            XCTAssertThrowsError(try DocumentStatistics.scanObservingCancellation(text)) {
+                XCTAssertTrue($0 is CancellationError)
+            }
+            XCTAssertThrowsError(try DocumentStatistics.selectionObservingCancellation(
+                in: text, ranges: [NSRange(location: 0, length: 5)])) {
+                XCTAssertTrue($0 is CancellationError)
+            }
+        }.value
     }
 
-    func testScanObservingCancellationStopsMidwayThroughLargeText() async throws {
-        let text = String(repeating: "lorem ipsum ", count: 400_000)
-        let clock = ContinuousClock()
-        let fullScan = clock.measure { _ = DocumentStatistics(text: text) }
-        let (started, signal) = AsyncStream<Void>.makeStream()
-        let scan = Task.detached(priority: .utility) {
-            signal.yield()
-            signal.finish()
-            return Result { try DocumentStatistics.scanObservingCancellation(text) }
-        }
-        for await _ in started { break }
-        let cancelledAt = clock.now
-        scan.cancel()
-        let result = await scan.value
-        let elapsed = clock.now - cancelledAt
-        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
-        XCTAssertLessThan(elapsed, max(fullScan / 2, .milliseconds(50)))
+    func testScanStopsWhenCancelledDuringTraversal() async throws {
+        let text = String(repeating: "a", count: 4 * DocumentStatistics.cancellationCheckInterval)
+        try await Task.detached {
+            var checks = 0
+            XCTAssertThrowsError(try DocumentStatistics.scan(text) {
+                checks += 1
+                if checks == 3 { withUnsafeCurrentTask { $0?.cancel() } }
+                try Task.checkCancellation()
+            }) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertEqual(checks, 3)
+        }.value
     }
 
     @MainActor

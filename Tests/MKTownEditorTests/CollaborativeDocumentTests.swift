@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import MKTownEditor
 
@@ -158,18 +159,20 @@ final class CollaborativeDocumentTests: XCTestCase {
     func testTypingInLargeDocumentDoesNotTraverseWholeTreePerKeystroke() {
         var document = CollaborativeDocument(text: String(repeating: "本文の段落です。\n", count: 2_000),
                                              siteID: "local")
+        let traversals = OSAllocatedUnfairLock(initialState: 0)
+        document.onFullTraversal = { traversals.withLock { $0 += 1 } }
         var text = document.text
-        let start = Date()
-        for index in 0..<500 {
+        for index in 0..<8 {
             let insertion = text.index(text.startIndex, offsetBy: 9_000 + index)
             text.insert("字", at: insertion)
             let delta = document.edit(to: text)
             XCTAssertEqual(delta.inserts.count, 1)
+            XCTAssertEqual(document.text, text)
         }
-        // 変更前の実装は手元のDebugビルドで約14秒かかった。CIの速度差を見込んで上限を置く。
-        XCTAssertLessThan(Date().timeIntervalSince(start), 8)
-        XCTAssertEqual(document.text, text)
-        XCTAssertEqual(document.visibleAtoms, document.orderedVisibleAtoms())
         XCTAssertTrue(document.edit(to: text).isEmpty)
+        let cachedOrder = document.visibleAtoms
+        XCTAssertEqual(traversals.withLock { $0 }, 0, "Local typing should reuse the cached atom order")
+        XCTAssertEqual(cachedOrder, document.orderedVisibleAtoms())
+        XCTAssertEqual(traversals.withLock { $0 }, 1, "The explicit traversal should be observed")
     }
 }
