@@ -16,6 +16,13 @@ final class WorkspaceTreeExpansion: ObservableObject {
         if expanded { expandedPaths.insert(key) } else { expandedPaths.remove(key) }
     }
 
+    func collapseSubtree(at url: URL) {
+        let folder = Self.key(url)
+        let prefix = folder + "/"
+        let remaining = expandedPaths.filter { $0 != folder && !$0.hasPrefix(prefix) }
+        if remaining.count != expandedPaths.count { expandedPaths = remaining }
+    }
+
     /// 書類を含むフォルダをすべて開き、一覧で書類の行が見えるようにする。ルートの外の書類は無視する。
     func expandAncestors(of document: URL, under root: URL) {
         let rootComponents = root.standardizedFileURL.pathComponents
@@ -225,23 +232,12 @@ struct WorkspaceFileSidebar: View {
 
     private var fileList: some View {
         VStack(spacing: 0) {
-            List(selection: Binding(get: { selection ?? currentDocumentURL?.standardizedFileURL },
-                                    set: { selection = $0 })) {
-                WorkspaceTreeRows(nodes: workspaceStore.visibleNodes,
-                                  expansion: workspaceStore.treeExpansion,
-                                  isPinned: isPinned, open: actions.openNode)
-            }
-            .contextMenu(forSelectionType: URL.self) { urls in
-                if let url = urls.first, let node = workspaceNode(at: url) {
-                    fileContextActions(for: node)
-                }
-            } primaryAction: { urls in
-                guard ListKeyboardSelection.isKeyboardActivation else { return }
-                if let url = urls.first, let node = workspaceNode(at: url), !node.isDirectory {
-                    actions.openNode(node)
-                }
-            }
-            .listStyle(.sidebar)
+            WorkspaceFileOutline(tree: workspaceStore.visibleTree, expansion: workspaceStore.treeExpansion,
+                                 selection: Binding(get: { selection ?? currentDocumentURL?.standardizedFileURL },
+                                                    set: { selection = $0 }),
+                                 pinnedPaths: workspaceStore.viewSettings.pinnedPaths,
+                                 isPinned: isPinned, togglePin: { workspaceStore.togglePin($0.url) },
+                                 open: actions.openNode, fileAction: actions.fileAction)
             if workspaceStore.isTruncated {
                 Text("項目が多いため一部のみ表示しています")
                     .font(.caption)
@@ -257,93 +253,9 @@ struct WorkspaceFileSidebar: View {
         }
     }
 
-    private func workspaceNode(at url: URL) -> WorkspaceNode? {
-        WorkspaceNode.first(at: url, in: workspaceStore.visibleNodes)
-    }
-
-    @ViewBuilder
-    private func fileContextActions(for node: WorkspaceNode) -> some View {
-        Button(isPinned(node) ? "ピン留めを外す" : "ピン留め") {
-            workspaceStore.togglePin(node.url)
-        }
-        Divider()
-        if node.isDirectory {
-            Button("新規Markdown書類…") { actions.fileAction(.createDocument(node.url)) }
-            Button("新規フォルダ…") { actions.fileAction(.createFolder(node.url)) }
-            Divider()
-        }
-        Button("名前を変更…") { actions.fileAction(.rename(node.url)) }
-        Button("移動…") { actions.fileAction(.move(node.url)) }
-        Button("ゴミ箱へ移動…", role: .destructive) { actions.fileAction(.trash(node.url)) }
-    }
-
     private func isPinned(_ node: WorkspaceNode) -> Bool {
         guard let root = workspaceStore.rootURL else { return false }
         return workspaceStore.viewSettings.isPinned(node.url, root: root)
-    }
-}
-
-/// The folder tree with explicit disclosure state, so every tab of a folder shows the same
-/// folders open. Only this view observes the expansion, not the whole document window.
-struct WorkspaceTreeRows: View {
-    let nodes: [WorkspaceNode]
-    @ObservedObject var expansion: WorkspaceTreeExpansion
-    let isPinned: (WorkspaceNode) -> Bool
-    let open: (WorkspaceNode) -> Void
-
-    var body: some View {
-        let runs = siblingRuns
-        ForEach(runs.indices, id: \.self) { index in
-            let run = runs[index]
-            if run.first?.isDirectory == true {
-                ForEach(run) { node in
-                    DisclosureGroup(isExpanded: Binding(get: { expansion.isExpanded(node.url) },
-                                                        set: { expansion.setExpanded($0, for: node.url) })) {
-                        WorkspaceTreeRows(nodes: node.children ?? [], expansion: expansion,
-                                          isPinned: isPinned, open: open)
-                    } label: {
-                        WorkspaceTreeLabel(node: node, isPinned: isPinned)
-                            .tag(node.id)
-                    }
-                }
-            } else {
-                ForEach(run) { node in
-                    WorkspaceTreeLabel(node: node, isPinned: isPinned)
-                        .activatesOnClick { open(node) }
-                }
-            }
-        }
-    }
-
-    // A file always contributes one row. Let List enumerate those IDs without building
-    // every row to find out whether it also contains a disclosure group.
-    private var siblingRuns: [ArraySlice<WorkspaceNode>] {
-        var runs: [ArraySlice<WorkspaceNode>] = []
-        var remaining = nodes[...]
-        while let first = remaining.first {
-            let end = remaining.firstIndex { $0.isDirectory != first.isDirectory } ?? remaining.endIndex
-            runs.append(remaining[..<end])
-            remaining = remaining[end...]
-        }
-        return runs
-    }
-}
-
-/// List can identify offscreen rows without evaluating their icons or pin state.
-private struct WorkspaceTreeLabel: View {
-    let node: WorkspaceNode
-    let isPinned: (WorkspaceNode) -> Bool
-
-    var body: some View {
-        HStack {
-            Label(node.name, systemImage: icon)
-            if isPinned(node) { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
-        }
-    }
-
-    private var icon: String {
-        if node.isDirectory { return "folder" }
-        return node.isEditableDocument ? "doc.text" : "paperclip"
     }
 }
 

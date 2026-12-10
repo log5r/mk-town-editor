@@ -4,18 +4,6 @@ import Foundation
 import CoreServices
 
 struct WorkspaceNode: Identifiable, Sendable, Equatable {
-    /// The node for `url` anywhere under `nodes`, matched by standardized file path.
-    static func first(at url: URL, in nodes: [WorkspaceNode]) -> WorkspaceNode? {
-        let path = url.standardizedFileURL.path
-        var pending = nodes[...]
-        var stack: [WorkspaceNode] = []
-        while let node = pending.popFirst() ?? stack.popLast() {
-            if node.id.path == path { return node }
-            stack.append(contentsOf: node.children ?? [])
-        }
-        return nil
-    }
-
     /// Selection and row lookup use the same URL, standardized once during indexing.
     let id: URL
     let url: URL
@@ -294,7 +282,8 @@ final class WorkspaceStore: ObservableObject {
         quickOpenCache = (rootURL, nodesRevision, index)
         return index
     }
-    @Published private(set) var visibleNodes: [WorkspaceNode] = []
+    @Published private(set) var visibleTree = WorkspaceOutlineTree([])
+    var visibleNodes: [WorkspaceNode] { visibleTree.nodes }
     @Published private(set) var documentURLs: [URL] = []
     @Published private(set) var documentIndex = WorkspaceDocumentIndex(documents: [])
     @Published private(set) var fileSystemRevision = 0
@@ -455,7 +444,7 @@ final class WorkspaceStore: ObservableObject {
         skippedDirectoryCount = 0
         // Published caches belong to the previous root until their worker finishes.
         // Clear them synchronously so the new workspace cannot expose old files.
-        visibleNodes = []
+        visibleTree = WorkspaceOutlineTree([])
         documentIndex = WorkspaceDocumentIndex(documents: [])
         documentURLs = []
         generation += 1
@@ -515,7 +504,7 @@ final class WorkspaceStore: ObservableObject {
                 self.documentIndex = result.1
                 self.documentURLs = urls
             }
-            if self.visibleNodes != result.0 { self.visibleNodes = result.0 }
+            if self.visibleNodes != result.0 { self.visibleTree = WorkspaceOutlineTree(result.0) }
         }
     }
 

@@ -96,6 +96,8 @@
 		A1000000000000000000AE02 /* WorkspaceFolderLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE02 /* WorkspaceFolderLibrary.swift */; };
 		A1000000000000000000AE03 /* WorkspaceWindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE03 /* WorkspaceWindowCoordinator.swift */; };
 		A1000000000000000000AE04 /* WorkspaceFileSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE04 /* WorkspaceFileSidebar.swift */; };
+		A1000000000000000000AF31 /* WorkspaceFileOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AF31 /* WorkspaceFileOutline.swift */; };
+		A1000000000000000000AF32 /* WorkspaceOutlineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AF32 /* WorkspaceOutlineView.swift */; };
 		A1000000000000000000AE05 /* WorkspaceFolderHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000AE05 /* WorkspaceFolderHomeView.swift */; };
 		A10000000000000000000043 /* WorkspaceQuickOpen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000043 /* WorkspaceQuickOpen.swift */; };
 		A10000000000000000000044 /* WorkspaceQuickOpenSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000044 /* WorkspaceQuickOpenSheet.swift */; };
@@ -337,6 +339,8 @@
 		A2000000000000000000AE02 /* WorkspaceFolderLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFolderLibrary.swift; sourceTree = "<group>"; };
 		A2000000000000000000AE03 /* WorkspaceWindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceWindowCoordinator.swift; sourceTree = "<group>"; };
 		A2000000000000000000AE04 /* WorkspaceFileSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileSidebar.swift; sourceTree = "<group>"; };
+		A2000000000000000000AF31 /* WorkspaceFileOutline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFileOutline.swift; sourceTree = "<group>"; };
+		A2000000000000000000AF32 /* WorkspaceOutlineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceOutlineView.swift; sourceTree = "<group>"; };
 		A2000000000000000000AE05 /* WorkspaceFolderHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceFolderHomeView.swift; sourceTree = "<group>"; };
 		A20000000000000000000043 /* WorkspaceQuickOpen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceQuickOpen.swift; sourceTree = "<group>"; };
 		A20000000000000000000044 /* WorkspaceQuickOpenSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceQuickOpenSheet.swift; sourceTree = "<group>"; };
@@ -595,6 +599,8 @@
 				A2000000000000000000AE02 /* WorkspaceFolderLibrary.swift */,
 				A2000000000000000000AE03 /* WorkspaceWindowCoordinator.swift */,
 				A2000000000000000000AE04 /* WorkspaceFileSidebar.swift */,
+				A2000000000000000000AF31 /* WorkspaceFileOutline.swift */,
+				A2000000000000000000AF32 /* WorkspaceOutlineView.swift */,
 				A2000000000000000000AE05 /* WorkspaceFolderHomeView.swift */,
 				A20000000000000000000043 /* WorkspaceQuickOpen.swift */,
 				A20000000000000000000044 /* WorkspaceQuickOpenSheet.swift */,
@@ -1079,6 +1085,8 @@
 				A1000000000000000000AE02 /* WorkspaceFolderLibrary.swift in Sources */,
 				A1000000000000000000AE03 /* WorkspaceWindowCoordinator.swift in Sources */,
 				A1000000000000000000AE04 /* WorkspaceFileSidebar.swift in Sources */,
+				A1000000000000000000AF31 /* WorkspaceFileOutline.swift in Sources */,
+				A1000000000000000000AF32 /* WorkspaceOutlineView.swift in Sources */,
 				A1000000000000000000AE05 /* WorkspaceFolderHomeView.swift in Sources */,
 				A10000000000000000000043 /* WorkspaceQuickOpen.swift in Sources */,
 				A10000000000000000000044 /* WorkspaceQuickOpenSheet.swift in Sources */,
