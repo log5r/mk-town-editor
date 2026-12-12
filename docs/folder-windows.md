@@ -180,6 +180,8 @@ Apple M3（メモリ24 GB）、macOS 27.0.1、Xcode 27.2 で、変更前（`764d
 MKTOWN_PERF=1 swift test -c release -Xswiftc -enable-testing --filter WorkspaceSidebarPerformanceTests
 ```
 
+実際のワークスペースで427ファイルのフォルダを開閉した際の結果は、[フォルダと本文を閲覧するときの性能](workspace-browsing-performance.md)にまとめた。
+
 ## 検証
 
 ### 単体テスト
