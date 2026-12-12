@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import Security
 import UniformTypeIdentifiers
@@ -32,6 +33,7 @@ enum PublicationError: LocalizedError {
     case response(Int, String)
     case invalidResponse
     case redirect
+    case attachmentChanged(URL)
     case upload(String, String)
 
     var errorDescription: String? {
@@ -43,19 +45,93 @@ enum PublicationError: LocalizedError {
         case .response(let code, let detail): String(localized: "公開先がHTTP \(code)を返しました: \(detail)")
         case .invalidResponse: String(localized: "公開先の応答を確認できません。")
         case .redirect: String(localized: "公開先が別のURLへ転送しました。公開先設定を確認してください。")
+        case .attachmentChanged(let url):
+            String(localized: "添付ファイル「\(url.path)」が変更されたか、読み込めなくなりました。送信内容をもう一度確認してください。")
         case let .upload(name, detail):
             String(localized: "\(name)をWordPressのメディアライブラリへアップロードできませんでした: \(detail)")
         }
     }
 }
 
-/// A local image or media file that must reach the WordPress media library before the post.
-struct PublicationUpload: Sendable, Equatable {
+/// A local file referenced by the rendered WordPress body.
+struct PublicationUploadReference: Sendable {
     let fileURL: URL
     let fileName: String
     let mimeType: String
     /// Written into the body's `src`/`href` until the upload returns its `source_url`.
     let placeholder: String
+}
+
+/// An immutable copy of the attachment at review time.
+struct PublicationUpload: Sendable {
+    let reference: PublicationUploadReference
+    fileprivate let contents: Data
+    var byteCount: Int { contents.count }
+
+    private static let chunkSize = 1024 * 1024
+
+    fileprivate init(_ reference: PublicationUploadReference) throws {
+        self.reference = reference
+        try Task.checkCancellation()
+        let reader = try Self.reader(for: reference.fileURL)
+        defer { try? reader.close() }
+        let first = try reader.read(upToCount: Self.chunkSize) ?? Data()
+        guard let next = try reader.read(upToCount: Self.chunkSize), !next.isEmpty else {
+            contents = first
+            return
+        }
+
+        // Map a private, unlinked copy of large media. Mapping the original would
+        // let an in-place edit change the request even after the final comparison.
+        guard let copy = tmpfile() else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { fclose(copy) }
+        let writer = FileHandle(fileDescriptor: fileno(copy), closeOnDealloc: false)
+        try writer.write(contentsOf: first)
+        try writer.write(contentsOf: next)
+        while let block = try reader.read(upToCount: Self.chunkSize), !block.isEmpty {
+            try Task.checkCancellation()
+            try writer.write(contentsOf: block)
+        }
+        let count = Int(try writer.offset())
+        guard let bytes = mmap(nil, count, PROT_READ, MAP_PRIVATE, writer.fileDescriptor, 0),
+              bytes != MAP_FAILED else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        contents = Data(bytesNoCopy: bytes, count: count, deallocator: .unmap)
+    }
+
+    private static func reader(for url: URL) throws -> FileHandle {
+        // Check the opened file, since the path can change after HTML rendering.
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw PublicationError.attachmentChanged(url) }
+        let reader = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw PublicationError.attachmentChanged(url)
+        }
+        return reader
+    }
+
+    fileprivate func validate() throws {
+        let url = reference.fileURL
+        do {
+            try Task.checkCancellation()
+            let reader = try Self.reader(for: url)
+            defer { try? reader.close() }
+            var offset = 0
+            while let block = try reader.read(upToCount: Self.chunkSize), !block.isEmpty {
+                try Task.checkCancellation()
+                let end = offset + block.count
+                guard end <= contents.count, contents[offset..<end] == block else {
+                    throw PublicationError.attachmentChanged(url)
+                }
+                offset = end
+            }
+            guard offset == contents.count else { throw PublicationError.attachmentChanged(url) }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw PublicationError.attachmentChanged(url)
+        }
+    }
 }
 
 struct PublicationPlan: Sendable {
@@ -64,7 +140,7 @@ struct PublicationPlan: Sendable {
     let request: URLRequest
     /// WordPress only. Local files are uploaded instead of being embedded as `data:` URIs,
     /// which made the post body exceed `post_max_size` (HTTP 413) or get stripped by KSES.
-    var uploads: [PublicationUpload] = []
+    private(set) var uploads: [PublicationUpload] = []
 
     @MainActor
     static func make(_ config: PublicationConfiguration, markdown: String,
@@ -92,7 +168,7 @@ struct PublicationPlan: Sendable {
     }
 
     private static func makePrepared(_ config: PublicationConfiguration, markdown: String, html: String,
-                                     uploads: [PublicationUpload], credential: String, date: Date) throws -> Self {
+                                     uploads: [PublicationUploadReference], credential: String, date: Date) throws -> Self {
         guard !credential.isEmpty else { throw PublicationError.invalidCredential }
         guard !config.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               config.title.count <= 200 else { throw PublicationError.invalidConfiguration }
@@ -100,7 +176,7 @@ struct PublicationPlan: Sendable {
         switch config.provider {
         case .wordpress:
             var plan = try wordpress(config, html: html, credential: credential)
-            plan.uploads = uploads
+            plan.uploads = try uploads.map(PublicationUpload.init)
             return plan
         case .githubJekyll:
             return try github(config, markdown: markdown, credential: credential, date: date)
@@ -175,33 +251,39 @@ struct PublicationPlan: Sendable {
     /// Uploads `uploads` first, then sends the post with their `source_url`s in place of
     /// the placeholders. `perform` is the network layer; tests replace it.
     func publish(perform: @Sendable (URLRequest) async throws -> Data = PublicationTransport.perform) async throws -> URL? {
+        // A stale later file must prevent even the first media request.
+        if !uploads.isEmpty {
+            try await DocumentWork.perform {
+                for upload in uploads { try upload.validate() }
+            }
+        }
         var sources: [String: String] = [:]
         for upload in uploads {
             try Task.checkCancellation()
             do {
-                let data = try await perform(try await uploadRequest(upload))
+                let data = try await perform(uploadRequest(upload))
                 guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let source = object["source_url"] as? String,
                       let url = URL(string: source), ["https", "http"].contains(url.scheme?.lowercased() ?? "")
                 else { throw PublicationError.invalidResponse }
-                sources[upload.placeholder] = source
+                sources[upload.reference.placeholder] = source
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                throw PublicationError.upload(upload.fileName, error.localizedDescription)
+                throw PublicationError.upload(upload.reference.fileName, error.localizedDescription)
             }
         }
+        try Task.checkCancellation()
         return PublicationTransport.link(in: try await perform(try postRequest(replacing: sources)))
     }
 
-    func uploadRequest(_ upload: PublicationUpload) async throws -> URLRequest {
+    private func uploadRequest(_ upload: PublicationUpload) -> URLRequest {
         var request = URLRequest(url: destination.deletingLastPathComponent().appendingPathComponent("media"))
         request.httpMethod = "POST"
-        request.setValue(upload.mimeType, forHTTPHeaderField: "Content-Type")
-        request.setValue("attachment; filename=\"\(upload.fileName)\"", forHTTPHeaderField: "Content-Disposition")
+        request.setValue(upload.reference.mimeType, forHTTPHeaderField: "Content-Type")
+        request.setValue("attachment; filename=\"\(upload.reference.fileName)\"", forHTTPHeaderField: "Content-Disposition")
         request.setValue(self.request.value(forHTTPHeaderField: "Authorization"), forHTTPHeaderField: "Authorization")
-        let fileURL = upload.fileURL
-        request.httpBody = try await DocumentWork.perform { try Data(contentsOf: fileURL) }
+        request.httpBody = upload.contents
         return request
     }
 
@@ -230,10 +312,10 @@ final class PublicationUploadCollector: @unchecked Sendable {
         .union(MarkdownMedia.Kind.audio.extensions).union(MarkdownMedia.Kind.video.extensions)
 
     private let lock = NSLock()
-    private var byURL: [URL: PublicationUpload] = [:]
-    private var ordered: [PublicationUpload] = []
+    private var byURL: [URL: PublicationUploadReference] = [:]
+    private var ordered: [PublicationUploadReference] = []
 
-    var uploads: [PublicationUpload] { lock.withLock { ordered } }
+    var uploads: [PublicationUploadReference] { lock.withLock { ordered } }
 
     /// Returns nil for missing files and types WordPress does not accept by default,
     /// so the exporter falls back to alt text instead of a broken reference.
@@ -245,7 +327,7 @@ final class PublicationUploadCollector: @unchecked Sendable {
             if let existing = byURL[fileURL] { return existing.placeholder }
             let index = ordered.count + 1
             let name = Self.fileName(for: fileURL, index: index)
-            let upload = PublicationUpload(fileURL: fileURL, fileName: name,
+            let upload = PublicationUploadReference(fileURL: fileURL, fileName: name,
                 mimeType: UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream",
                 placeholder: "mktown-upload://\(index)/\(name)")
             byURL[fileURL] = upload

@@ -1,6 +1,6 @@
 # HTML書き出しでのローカル画像・メディアの参照方法
 
-Issue #41 の修正で決めた設計と、検証方法をまとめる。
+Issue #41 と #169 の修正で決めた設計と、検証方法をまとめる。
 
 ## 症状と原因
 
@@ -47,8 +47,18 @@ PDF、リッチテキストコピー、スライドPDFは保存先のHTMLが存�
 
 `PublicationPlan.make`/`makeAsync` は `.resolver` で描画し、PNG・JPEG・GIF・WebPの画像と、
 メディア記法が扱う音声・動画をアップロード対象として収集する。本文には `mktown-upload://<番号>/<ファイル名>` を
-仮の参照として書き、送信内容の確認画面にはアップロード件数と置き換えの説明を表示する。
+仮の参照として書く。送信内容の確認画面には、仮の参照ごとに元のファイルのパスと容量を表示する。
+同じ名前のファイルや、送信用にファイル名を変換する画像も区別できる。元のパスは本文には含めない。
 SVGなどWordPressが既定で受け付けない形式は、代替テキストにする。
+
+以前は確認時に添付のURLだけを記録し、送信時に1件ずつ読み込んでいたため、確認後に差し替わった
+ファイルも送信できた（#169）。下書き作成・公開のどちらでも、確認時に添付の内容を固定する。
+1 MiBを超えるファイルには、名前の残らない一時ファイルに複製したデータをメモリマップして使う。
+元ファイルを直接マップすると、送信中の書き換えが反映される可能性がある。
+
+送信開始前に全件を固定したデータとバイト単位で照合する。変更・削除・読み取り失敗があれば、
+1件目の通信も行わず、該当ファイルを示して「送信内容を確認」をやり直すよう促す。
+照合後は固定したデータだけを送信するため、先の添付を送る間に後続のファイルが変わっても送信内容は変わらない。
 
 `PublicationPlan.publish(perform:)` は、各ファイルを `POST /wp-json/wp/v2/media` で送り、
 応答の `source_url` で仮の参照を置き換えてから投稿を送る。ファイル名は `Content-Disposition` の
@@ -68,12 +78,15 @@ HTTP 413 には送信サイズの上限を説明する専用のメッセージ�
 ## 回帰確認
 
 ```sh
-swift test --filter 'PublicationTests|MarkdownHTMLExporterTests|PortablePackageExporterTests|MarkdownMediaTests|DocumentWorkTests'
+bash Tools/run-logged.sh test swift test --force-resolved-versions --filter 'PublicationTests|MarkdownHTMLExporterTests|PortablePackageExporterTests|MarkdownMediaTests|DocumentWorkTests'
 ```
 
 - `PortablePackageExporterTests.testHTMLPackageReferencesCopiedAssetsInsteadOfEmbeddingThem`: `index.html` が
   `assets/` を参照し、`data:` と `file:` を含まず、画像サイズより十分小さいことを確認する。
 - `PublicationTests.testWordPressUploadsLocalFilesBeforePostingAndReplacesSources`: 差し替えたネットワーク層で、
   アップロード、`source_url` への置き換え、投稿の順に送ることを確認する。
+- #169 の回帰テストでは、同名・同サイズ・同じ更新日時の差し替え、後続の動画の末尾だけの変更、
+  添付の削除で通信が0件になることを確認する。再確認後は新しい内容を送信できることと、
+  1件目の送信中に動画を書き換えても確認時の内容を送ることも検証する。
 - `MarkdownMediaTests.testSavedHTMLLinksMediaRelativeToTheSavedFile`: ショートカットと一括書き出しの
   メディアリンクが保存先からの相対パスになることを確認する。

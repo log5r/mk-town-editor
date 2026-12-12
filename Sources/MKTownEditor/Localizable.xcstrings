@@ -2458,6 +2458,16 @@
         }
       }
     },
+    "添付ファイル「%@」が変更されたか、読み込めなくなりました。送信内容をもう一度確認してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The attachment “%@” has changed or can no longer be read. Review the content again before sending."
+          }
+        }
+      }
+    },
     "送信サイズが公開先の上限を超えたため受け付けられませんでした（HTTP 413）。サーバーのアップロード上限を確認してください。" : {
       "localizations" : {
         "en" : {

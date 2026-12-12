@@ -37,8 +37,11 @@ final class PublicationTests: XCTestCase {
         let markdown = "![Photo](写真%201.PNG) ![Again](写真%201.PNG) ![Vector](diagram.svg)\n\n!video[Clip](clip.mp4)\n\n\"mktown-upload://1/1.png\""
         let plan = try await PublicationPlan.makeAsync(config, markdown: markdown,
             documentURL: folder.appendingPathComponent("note.md"), credential: "app password")
-        XCTAssertEqual(plan.uploads.map(\.fileName), ["1.png", "clip.mp4"])
-        XCTAssertEqual(plan.uploads.map(\.mimeType), ["image/png", "video/mp4"])
+        XCTAssertEqual(plan.uploads.map(\.reference.fileName), ["1.png", "clip.mp4"])
+        XCTAssertEqual(plan.uploads.map(\.reference.mimeType), ["image/png", "video/mp4"])
+        XCTAssertEqual(plan.uploads.map(\.reference.fileURL.lastPathComponent), ["写真 1.PNG", "clip.mp4"])
+        XCTAssertEqual(plan.uploads.map(\.byteCount), [photo.count, 1])
+        XCTAssertFalse(plan.preview.contains(folder.lastPathComponent))
         XCTAssertFalse(plan.preview.contains("data:image"))
         XCTAssertFalse(plan.preview.contains("file:"))
         XCTAssertTrue(plan.preview.contains("src=\"mktown-upload://1/1.png\" alt=\"Photo\""), plan.preview)
@@ -73,6 +76,112 @@ final class PublicationTests: XCTestCase {
         XCTAssertTrue(content.contains("href=\"https://cdn.example.com/clip.mp4?a=1&amp;b=2\""), content)
         XCTAssertTrue(content.contains("&quot;mktown-upload://1/1.png&quot;"), "body text must stay untouched")
         XCTAssertEqual(body["title"], "Title")
+    }
+
+    // Issue #169: a draft uploads media too. No request may leave before every file is checked.
+    func testWordPressRejectsSameSizeReplacementBeforeSending() async throws {
+        let folder = try makeUploadFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plan = try await makeUploadPlan(in: folder, mode: .draft)
+        let photo = folder.appendingPathComponent("photo.png")
+        let modified = try XCTUnwrap(photo.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        try Data([9, 8, 7]).write(to: photo, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: photo.path)
+        await assertNeedsReview(plan, file: photo)
+    }
+
+    func testWordPressChecksLaterFilesBeforeFirstUploadAndAllowsReviewAgain() async throws {
+        let folder = try makeUploadFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clip = folder.appendingPathComponent("clip.mp4")
+        var replacement = largeClip
+        try replacement.write(to: clip)
+        let plan = try await makeUploadPlan(in: folder, mode: .publish)
+        replacement[replacement.count - 1] ^= 1
+        try replacement.write(to: clip)
+        await assertNeedsReview(plan, file: clip)
+
+        let reviewed = try await makeUploadPlan(in: folder, mode: .publish)
+        let recorder = RequestRecorder()
+        _ = try await reviewed.publish(perform: recorder.respond)
+        XCTAssertEqual(recorder.requests.map { $0.url?.lastPathComponent }, ["media", "media", "posts"])
+        XCTAssertEqual(recorder.requests.dropFirst().first?.httpBody, replacement)
+    }
+
+    func testWordPressRejectsDeletedAttachmentBeforeSending() async throws {
+        let folder = try makeUploadFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plan = try PublicationPlan.make(uploadConfiguration(mode: .draft), markdown: uploadMarkdown,
+            documentURL: folder.appendingPathComponent("note.md"), credential: "test")
+        let clip = folder.appendingPathComponent("clip.mp4")
+        try FileManager.default.removeItem(at: clip)
+        await assertNeedsReview(plan, file: clip)
+    }
+
+    func testWordPressRejectsTruncatedAndExtendedAttachmentsBeforeSending() async throws {
+        let folder = try makeUploadFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let plan = try await makeUploadPlan(in: folder, mode: .draft)
+        let clip = folder.appendingPathComponent("clip.mp4")
+        try Data([4]).write(to: clip)
+        await assertNeedsReview(plan, file: clip)
+        try Data([4, 5, 6]).write(to: clip)
+        await assertNeedsReview(plan, file: clip)
+    }
+
+    func testWordPressSendsVerifiedBytesWhenLaterFileChangesDuringUpload() async throws {
+        let folder = try makeUploadFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clip = folder.appendingPathComponent("clip.mp4")
+        let original = largeClip
+        try original.write(to: clip)
+        let plan = try await makeUploadPlan(in: folder, mode: .draft)
+        let recorder = RequestRecorder()
+        _ = try await plan.publish { request in
+            if recorder.requests.isEmpty {
+                let writer = try FileHandle(forWritingTo: clip)
+                defer { try? writer.close() }
+                try writer.write(contentsOf: Data([8, 9]))
+            }
+            return try await recorder.respond(request)
+        }
+        XCTAssertEqual(recorder.requests.map { $0.url?.lastPathComponent }, ["media", "media", "posts"])
+        XCTAssertEqual(recorder.requests.dropFirst().first?.httpBody, original)
+    }
+
+    private let uploadMarkdown = "![Photo](photo.png)\n\n!video[Clip](clip.mp4)"
+    private let largeClip = Data(repeating: 4, count: 1024 * 1024)
+        + Data(repeating: 5, count: 1024 * 1024) + Data([6, 7])
+
+    private func makeUploadFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: folder.appendingPathComponent("photo.png"))
+        try Data([4, 5]).write(to: folder.appendingPathComponent("clip.mp4"))
+        return folder
+    }
+
+    private func uploadConfiguration(mode: PublicationMode) -> PublicationConfiguration {
+        PublicationConfiguration(provider: .wordpress, endpoint: "https://example.com",
+            account: "writer", title: "Title", slug: "post", mode: mode)
+    }
+
+    private func makeUploadPlan(in folder: URL, mode: PublicationMode) async throws -> PublicationPlan {
+        try await PublicationPlan.makeAsync(uploadConfiguration(mode: mode), markdown: uploadMarkdown,
+            documentURL: folder.appendingPathComponent("note.md"), credential: "test")
+    }
+
+    private func assertNeedsReview(_ plan: PublicationPlan, file: URL) async {
+        let recorder = RequestRecorder()
+        do {
+            _ = try await plan.publish(perform: recorder.respond)
+            XCTFail("A changed attachment requires confirmation again")
+        } catch PublicationError.attachmentChanged(let url) {
+            XCTAssertEqual(url, file.resolvingSymlinksInPath().standardizedFileURL)
+        } catch {
+            XCTFail("Unexpected failure: \(error)")
+        }
+        XCTAssertTrue(recorder.requests.isEmpty)
     }
 
     func testWordPressUploadFailureNamesFileAndDoesNotPost() async throws {
@@ -190,4 +299,9 @@ private final class RequestRecorder: @unchecked Sendable {
     private var values: [URLRequest] = []
     var requests: [URLRequest] { lock.withLock { values } }
     func append(_ request: URLRequest) { lock.withLock { values.append(request) } }
+
+    func respond(_ request: URLRequest) async throws -> Data {
+        append(request)
+        return try JSONSerialization.data(withJSONObject: ["source_url": "https://example.com/media/file"])
+    }
 }
