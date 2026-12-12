@@ -71,19 +71,32 @@ struct PublicationSheet: View {
                 }
             }
             if let prepared {
-                Text("送信される本文").font(.headline)
                 ScrollView {
-                    Text(prepared.preview)
-                        .font(.system(.body, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !prepared.uploads.isEmpty {
+                            Text("送信前にローカルの画像・メディア\(prepared.uploads.count)件をWordPressのメディアライブラリへアップロードし、本文の mktown-upload:// をそのURLに置き換えます。")
+                                .font(.caption).foregroundStyle(.secondary)
+                            ForEach(prepared.uploads, id: \.reference.placeholder) { upload in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: upload.reference.fileURL.path)
+                                    HStack {
+                                        Text(verbatim: upload.reference.placeholder)
+                                        Spacer()
+                                        Text(ByteCountFormatter.string(fromByteCount: Int64(upload.byteCount), countStyle: .file))
+                                    }
+                                    .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Divider()
+                        }
+                        Text("送信される本文").font(.headline)
+                        Text(prepared.preview).font(.system(.body, design: .monospaced))
+                    }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
                 }
                 .background(Color.secondary.opacity(0.05))
-                if !prepared.uploads.isEmpty {
-                    Text("送信前にローカルの画像・メディア\(prepared.uploads.count)件をWordPressのメディアライブラリへアップロードし、本文の mktown-upload:// をそのURLに置き換えます。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 HStack {
                     Spacer()
                     Button(sending ? "送信中…" : mode == .draft ? "下書きを作成" : "公開を実行") {
@@ -138,7 +151,10 @@ struct PublicationSheet: View {
             do {
                 result = try await prepared.publish()
                 succeeded = true
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                if case PublicationError.attachmentChanged = error { self.prepared = nil }
+                self.error = error.localizedDescription
+            }
             sending = false
             sendTask = nil
         }
