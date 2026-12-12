@@ -907,7 +907,7 @@ struct EditorWorkspace: View {
             if let fileURL {
                 CloudFileStatusSheet(fileURL: fileURL, source: $document.text,
                                      canEdit: { canEditDocument }) { selected, expected in
-                    guard canEditDocument, document.text == expected else { return false }
+                    guard canEditDocument, MarkdownTextFormat.identicalText(document.text, expected) else { return false }
                     if editorModel.hasActiveEditor {
                         let range = NSRange(location: 0, length: (expected as NSString).length)
                         return editorModel.applyRegexEdit(MarkdownEdit(range: range,
@@ -917,6 +917,7 @@ struct EditorWorkspace: View {
                     replaceTextWithUndo(selected, actionName: String(localized: "競合版を採用"))
                     return true
                 }
+                .id(fileURL)
             }
         }
         .sheet(isPresented: $showingPublication) {
@@ -3623,7 +3624,7 @@ final class PreviewTaskUndoTarget {
                      actionName: String = String(localized: "タスクの完了切替")) {
         guard canEdit() else { return }
         let previous = text.wrappedValue
-        guard previous != newText else { return }
+        guard !MarkdownTextFormat.identicalText(previous, newText) else { return }
         text.wrappedValue = newText
         if let undoManager {
             undoManager.registerUndo(withTarget: self) { [weak undoManager] target in

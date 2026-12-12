@@ -10696,6 +10696,16 @@
         }
       }
     },
+    "競合版が変わったため、解消を中止しました。最新の状態を確認してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conflict resolution stopped because the conflicting versions changed. Review the latest status."
+          }
+        }
+      }
+    },
     "競合版を採用" : {
       "localizations" : {
         "en" : {
