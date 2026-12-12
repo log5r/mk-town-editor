@@ -7,12 +7,15 @@ struct CloudFileStatusSheet: View {
     let canEdit: () -> Bool
     let useText: (String, String) -> Bool
     @State private var status: CloudFileStatus?
-    @State private var versions: [NSFileVersion] = []
-    @State private var diskText = ""
-    @State private var selectedText = ""
+    @State private var conflicts: (versions: [NSFileVersion], snapshot: CloudConflictSnapshot)?
+    @State private var isResolving = false
+    @State private var diskText = MarkdownSourceText("")
+    @State private var selectedText = MarkdownSourceText("")
     @State private var selectedTitle = "ディスク版"
-    @State private var adoptedText: String?
+    @State private var adoptedText: MarkdownSourceText?
     @State private var error: String?
+
+    private var versions: [NSFileVersion] { conflicts?.versions ?? [] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -45,7 +48,7 @@ struct CloudFileStatusSheet: View {
                 }
             }
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            if diskText != source {
+            if diskText != MarkdownSourceText(source) {
                 Text("ディスクの内容が編集中の文書と異なります")
                     .foregroundStyle(.orange)
             }
@@ -59,43 +62,43 @@ struct CloudFileStatusSheet: View {
                     }
                     ForEach(Array(versions.enumerated()), id: \.offset) { index, version in
                         Button("競合版 \(index + 1) · \(version.modificationDate?.formatted() ?? "日時不明")") {
+                            adoptedText = nil
                             do {
-                                selectedText = try CloudFileVersions.read(version)
+                                selectedText = MarkdownSourceText(try CloudFileVersions.read(version))
                                 selectedTitle = "競合版 \(index + 1)"
-                                adoptedText = nil
                                 error = nil
                             } catch { self.error = error.localizedDescription }
                         }
                     }
                     Spacer()
                     Button("選択版を編集中の文書に採用") {
-                        if useText(selectedText, source) {
+                        if useText(selectedText.text, source) {
                             adoptedText = selectedText
                             error = nil
                         } else {
+                            adoptedText = nil
                             error = String(localized: "編集中の文書が変わりました。更新してから再試行してください。")
                         }
                     }
                     .disabled(!canEdit() || status == nil || status?.needsDownload == true)
                     Button("競合の解消を確定") {
-                        guard canEdit(), let adoptedText else { return }
-                        do {
-                            try CloudFileVersions.resolve(at: fileURL, selectedText: adoptedText)
-                            self.adoptedText = nil
-                            refresh()
-                        } catch { self.error = error.localizedDescription }
+                        guard !isResolving, canEdit(), let adoptedText, let snapshot = conflicts?.snapshot else { return }
+                        resolve(snapshot, selectedText: adoptedText.text)
                     }
                     .disabled(!canEdit() || versions.isEmpty || adoptedText == nil)
+                    if isResolving { ProgressView().controlSize(.small) }
                     Text("採用後に文書を保存し、保存完了後に解消を確定してください。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(width: 270, alignment: .leading)
                 comparison(title: "編集中の文書", content: source)
-                comparison(title: selectedTitle, content: selectedText)
+                comparison(title: selectedTitle, content: selectedText.text)
             }
         }
         .padding(20)
         .frame(minWidth: 1000, minHeight: 620)
+        .disabled(isResolving)
+        .interactiveDismissDisabled(isResolving)
         .task { refresh() }
     }
 
@@ -113,20 +116,38 @@ struct CloudFileStatusSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func resolve(_ snapshot: CloudConflictSnapshot, selectedText: String) {
+        isResolving = true
+        Task {
+            defer { isResolving = false }
+            do {
+                try await Task.detached(priority: .userInitiated) { [fileURL] in
+                    try CloudFileVersions.resolve(at: fileURL, compared: snapshot, selectedText: selectedText)
+                }.value
+                refresh()
+            } catch {
+                // A failed removal may have already marked some versions as resolved.
+                if error as? CloudFileError != .saveNotFinished { refresh() }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     private func refresh() {
         do {
             status = try CloudFileStatus.read(at: fileURL)
-            versions = CloudFileVersions.unresolved(at: fileURL)
-            diskText = status?.needsDownload == true ? "" : try CloudFileVersions.readCurrent(at: fileURL)
+            let versions = CloudFileVersions.unresolved(at: fileURL)
+            conflicts = (versions, try CloudConflictSnapshot(versions))
+            diskText = MarkdownSourceText(status?.needsDownload == true ? "" : try CloudFileVersions.readCurrent(at: fileURL))
             selectedText = diskText
             selectedTitle = "ディスク版"
             adoptedText = nil
             error = nil
         } catch {
             status = nil
-            versions = []
-            diskText = ""
-            selectedText = ""
+            conflicts = nil
+            diskText = MarkdownSourceText("")
+            selectedText = diskText
             adoptedText = nil
             self.error = error.localizedDescription
         }

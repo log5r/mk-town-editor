@@ -27,6 +27,25 @@ final class PreviewTaskUndoTargetTests: XCTestCase {
         XCTAssertEqual(box.value, "- [x] item")
     }
 
+    func testAdoptingVersionWithDifferentUnicodeNormalizationSupportsUndoAndRedo() {
+        let box = TextBox()
+        let original = "が", adopted = "か\u{3099}"
+        box.value = original
+        let binding = Binding<String>(get: { box.value }, set: { box.value = $0 })
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        let target = PreviewTaskUndoTarget()
+
+        manager.beginUndoGrouping()
+        target.replaceText(adopted, in: binding, undoManager: manager)
+        manager.endUndoGrouping()
+        XCTAssertTrue(box.value.utf8.elementsEqual(adopted.utf8))
+        manager.undo()
+        XCTAssertTrue(box.value.utf8.elementsEqual(original.utf8))
+        manager.redo()
+        XCTAssertTrue(box.value.utf8.elementsEqual(adopted.utf8))
+    }
+
     func testReadOnlyPreviewRejectsTaskChangesAndPreservesEarlierUndo() {
         let box = TextBox()
         let binding = Binding<String>(get: { box.value }, set: { box.value = $0 })
