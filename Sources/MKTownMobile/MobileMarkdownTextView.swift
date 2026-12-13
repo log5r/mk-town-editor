@@ -21,6 +21,7 @@ struct MobileMarkdownTextView: UIViewRepresentable {
     @Binding var isFocused: Bool
     @Binding var isFindNavigatorPresented: Bool
     var font: MobileEditorFont = .default
+    var onConflict: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -58,7 +59,8 @@ struct MobileMarkdownTextView: UIViewRepresentable {
         // Typed text already reached the binding from UIKit, so the common case is identical
         // storage. Never replace the text during IME composition (docs/ime-composition-reset.md):
         // `syncedText` stays behind, and the coordinator reconciles the change when it ends.
-        if text != coordinator.syncedText, view.markedTextRange == nil {
+        if view.markedTextRange == nil, !coordinator.hasUnpublishedComposition,
+           !MarkdownTextFormat.identicalText(text, coordinator.syncedText) {
             coordinator.apply(outsideText: text, to: view)
         }
 
@@ -103,36 +105,157 @@ struct MobileMarkdownTextView: UIViewRepresentable {
         return NSRange(location: location, length: min(max(range.length, 0), length - location))
     }
 
-    /// Combines text typed in the editor with a change made elsewhere since `base`, when the two
-    /// changed different places. `offsetAfterTypedText` is how far text after the typed change
-    /// moved, in UTF-16 units. Returns nil when both changed the same place.
-    static func merging(typed: String, outside: String, base: String) -> (text: String, offsetAfterTypedText: Int)? {
-        let base = base as NSString, typed = typed as NSString, outside = outside as NSString
-        /// The range of `base` that `other` replaced, found from the shared start and end.
-        func changedRange(_ other: NSString) -> NSRange {
-            let limit = min(base.length, other.length)
-            var prefix = 0
-            while prefix < limit, base.character(at: prefix) == other.character(at: prefix) { prefix += 1 }
-            var suffix = 0
-            while suffix < limit - prefix,
-                  base.character(at: base.length - 1 - suffix) == other.character(at: other.length - 1 - suffix) {
-                suffix += 1
+    private struct Edit {
+        let range: NSRange
+        let replacement: String
+        var delta: Int { replacement.utf16.count - range.length }
+
+        /// Positions are relative to the text before this edit. A caret at the end of
+        /// committed text stays before an outside insertion immediately following it.
+        func mapped(_ position: Int) -> Int {
+            if position <= range.location { return position }
+            if position < NSMaxRange(range) { return range.location + replacement.utf16.count }
+            return position + delta
+        }
+    }
+
+    private typealias Graphemes = ArraySlice<MarkdownSourceText>
+
+    /// The input method replaces one contiguous range. Prefer the actual marked position
+    /// when repeated characters allow more than one equivalent insertion point.
+    private static func changes(from base: Graphemes, to updated: Graphemes, offset: Int = 0,
+                                compositionStart: Int? = nil) -> [Edit] {
+        var before = base, after = updated, location = offset
+        while let first = before.first, first == after.first, location < (compositionStart ?? Int.max) {
+            location += first.text.utf16.count
+            before.removeFirst()
+            after.removeFirst()
+        }
+        while let last = before.last, last == after.last {
+            before.removeLast()
+            after.removeLast()
+        }
+        guard !before.isEmpty || !after.isEmpty else { return [] }
+        if compositionStart == nil, !before.isEmpty, !after.isEmpty {
+            // Bound the potentially quadratic diff on the main thread. Split large spans
+            // only at an unambiguous match, otherwise conservatively keep one replacement.
+            if before.count + after.count <= 1_024 {
+                return outsideEdits(before: before, after: after, offset: location)
             }
-            return NSRange(location: prefix, length: base.length - prefix - suffix)
+            if let (anchor, match) = sharedRange(before: before, after: after) {
+                let rightOffset = before[..<anchor.endIndex].reduce(location) { $0 + $1.text.utf16.count }
+                return changes(from: before[..<anchor.startIndex], to: after[..<match.lowerBound], offset: location)
+                    + changes(from: before[anchor.endIndex...], to: after[match.upperBound...], offset: rightOffset)
+            }
         }
-        let typedRange = changedRange(typed), outsideRange = changedRange(outside)
-        let replacement = typed.substring(with: NSRange(location: typedRange.location,
-            length: typed.length - (base.length - typedRange.length)))
-        if NSMaxRange(typedRange) <= outsideRange.location {
-            // Typed before the outside change: the same range of the new text is still untouched.
-            return (outside.replacingCharacters(in: typedRange, with: replacement), 0)
+        let length = before.reduce(0) { $0 + $1.text.utf16.count }
+        return [Edit(range: NSRange(location: location, length: length), replacement: after.map(\.text).joined())]
+    }
+
+    private static func sharedRange(before: Graphemes, after: Graphemes) -> (Graphemes, Range<Int>)? {
+        func uniqueRange(of anchor: Graphemes, in text: Graphemes) -> Range<Int>? {
+            guard let match = text.firstRange(of: anchor),
+                  text[(match.lowerBound + 1)...].firstRange(of: anchor) == nil else { return nil }
+            return match
         }
-        if typedRange.location >= NSMaxRange(outsideRange) {
-            let shift = outside.length - base.length
-            let moved = NSRange(location: typedRange.location + shift, length: typedRange.length)
-            return (outside.replacingCharacters(in: moved, with: replacement), shift)
+        if let match = uniqueRange(of: before, in: after) { return (before, match) }
+        guard before.count >= 64 else { return nil }
+        let middle = before.startIndex + before.count / 2
+        let anchor = before[(middle - 16)..<(middle + 16)]
+        guard let match = uniqueRange(of: anchor, in: after), uniqueRange(of: anchor, in: before) != nil else {
+            return nil
         }
-        return nil
+        return (anchor, match)
+    }
+
+    private static func outsideEdits(before: Graphemes, after: Graphemes, offset: Int) -> [Edit] {
+        var location = offset
+        // Group adjacent removals and insertions. Compare graphemes with exact spelling
+        // and convert the resulting ranges to UIKit's UTF-16 coordinates.
+        let difference = after.difference(from: before)
+        var removed = Set<Int>(), inserted = Set<Int>()
+        for change in difference {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(before.startIndex + offset)
+            case .insert(let offset, _, _): inserted.insert(after.startIndex + offset)
+            }
+        }
+        var edits: [Edit] = []
+        var old = before.startIndex, new = after.startIndex
+        while old < before.endIndex || new < after.endIndex {
+            let start = location, newStart = new
+            while removed.contains(old) {
+                location += before[old].text.utf16.count
+                old += 1
+            }
+            while inserted.contains(new) { new += 1 }
+            if location != start || new != newStart {
+                edits.append(Edit(range: NSRange(location: start, length: location - start),
+                                  replacement: after[newStart..<new].map(\.text).joined()))
+            }
+            if old < before.endIndex {
+                location += before[old].text.utf16.count
+                old += 1
+                new += 1
+            }
+        }
+        return edits
+    }
+
+    /// Map each outside edit onto the committed text, from back to front so earlier
+    /// ranges remain valid. Cancellation only needs the selection mapped to the new text.
+    static func merging(typed: String, outside: String, base: String, selection: NSRange,
+                        markedStart: Int? = nil) -> (text: String, selection: NSRange)? {
+        if MarkdownTextFormat.identicalText(typed, outside) { return (outside, selection) }
+        func graphemes(_ text: String) -> Graphemes { text.map { MarkdownSourceText(String($0)) }[...] }
+        let original = graphemes(base)
+        let local = MarkdownTextFormat.identicalText(typed, base) ? nil :
+            changes(from: original, to: graphemes(typed), compositionStart: markedStart ?? Int.max).first
+        let edits = changes(from: original, to: graphemes(outside))
+        let result = NSMutableString(string: typed)
+        var start = selection.location, end = NSMaxRange(selection)
+        for edit in edits.reversed() {
+            var range = edit.range
+            if let local {
+                if range == local.range {
+                    guard MarkdownTextFormat.identicalText(edit.replacement, local.replacement) else { return nil }
+                    continue
+                }
+                if range.location >= NSMaxRange(local.range) {
+                    range.location += local.delta
+                } else if NSMaxRange(range) > local.range.location {
+                    return nil
+                }
+            }
+            let mapped = Edit(range: range, replacement: edit.replacement)
+            start = mapped.mapped(start)
+            end = mapped.mapped(end)
+            result.replaceCharacters(in: range, with: edit.replacement)
+        }
+        return (result as String, NSRange(location: start, length: end - start))
+    }
+
+    /// Keep both versions in the saved document, sharing unchanged leading/trailing lines.
+    static func conflictText(typed: String, outside: String) -> String {
+        let local = typed.components(separatedBy: "\n")
+        let remote = outside.components(separatedBy: "\n")
+        var first = 0, last = local.count, remoteLast = remote.count
+        while first < min(last, remoteLast), MarkdownTextFormat.identicalText(local[first], remote[first]) {
+            first += 1
+        }
+        while last > first, remoteLast > first,
+              MarkdownTextFormat.identicalText(local[last - 1], remote[remoteLast - 1]) {
+            last -= 1
+            remoteLast -= 1
+        }
+        var lines = Array(local[..<first])
+        lines.append("<<<<<<< LOCAL")
+        lines.append(contentsOf: local[first..<last])
+        lines.append("=======")
+        lines.append(contentsOf: remote[first..<remoteLast])
+        lines.append(">>>>>>> EXTERNAL")
+        lines.append(contentsOf: local[last...])
+        return lines.joined(separator: "\n")
     }
 
     @MainActor
@@ -143,14 +266,15 @@ struct MobileMarkdownTextView: UIViewRepresentable {
         /// The focus value last applied from, or published to, the binding.
         var focusBinding = false
         var appliedFont: UIFont?
-        private var hasUnpublishedComposition = false
+        private var markedStart: Int?
+        var hasUnpublishedComposition: Bool { markedStart != nil }
 
         init(_ parent: MobileMarkdownTextView) { self.parent = parent }
 
         func textViewDidChange(_ view: UITextView) {
             // Composition text is not part of the document until the input method commits it.
-            guard view.markedTextRange == nil else {
-                hasUnpublishedComposition = true
+            if let marked = view.markedTextRange {
+                if markedStart == nil { markedStart = view.offset(from: view.beginningOfDocument, to: marked.start) }
                 return
             }
             publishText(of: view)
@@ -162,7 +286,10 @@ struct MobileMarkdownTextView: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ view: UITextView) { publishFocus(true) }
-        func textViewDidEndEditing(_ view: UITextView) { publishFocus(false) }
+        func textViewDidEndEditing(_ view: UITextView) {
+            if hasUnpublishedComposition, view.markedTextRange == nil { publishText(of: view) }
+            publishFocus(false)
+        }
 
         func findSessionDidChange(_ active: Bool) {
             if parent.isFindNavigatorPresented != active { parent.isFindNavigatorPresented = active }
@@ -171,37 +298,34 @@ struct MobileMarkdownTextView: UIViewRepresentable {
         /// Replaces the editor's text with a change made elsewhere.
         func apply(outsideText: String, to view: UITextView) {
             syncedText = outsideText
-            guard view.text != outsideText else { return }
-            let selected = view.selectedRange
-            view.text = outsideText
-            view.selectedRange = MobileMarkdownTextView.clamped(selected, to: outsideText)
+            guard !MarkdownTextFormat.identicalText(view.text, outsideText) else { return }
+            replaceText(in: view, with: outsideText, selection: view.selectedRange)
+        }
+
+        private func replaceText(in view: UITextView, with text: String, selection: NSRange) {
+            view.text = text
+            view.selectedRange = MobileMarkdownTextView.clamped(selection, to: text)
+            parent.selection.range = view.selectedRange
         }
 
         private func publishText(of view: UITextView) {
-            hasUnpublishedComposition = false
-            var text = view.text ?? ""
-            // The document can change elsewhere while composition keeps `updateUIView` from
-            // applying it. Publishing the editor's text as it is would discard that change.
+            let compositionStart = markedStart
+            markedStart = nil
+            let typed = view.text ?? ""
             let outside = parent.text
-            if outside != syncedText {
-                guard text != syncedText else {
-                    // Nothing was typed after all, so the outside change simply applies.
-                    apply(outsideText: outside, to: view)
-                    return
-                }
-                if let merged = MobileMarkdownTextView.merging(typed: text, outside: outside, base: syncedText) {
-                    let selected = view.selectedRange
-                    view.text = merged.text
-                    view.selectedRange = MobileMarkdownTextView.clamped(NSRange(
-                        location: selected.location + merged.offsetAfterTypedText, length: selected.length),
-                        to: merged.text)
-                    text = merged.text
-                }
-                // Otherwise both changed the same place. Keep what the person sees and just typed.
+            if !MarkdownTextFormat.identicalText(outside, syncedText) {
+                let merged = MobileMarkdownTextView.merging(typed: typed, outside: outside, base: syncedText,
+                    selection: view.selectedRange, markedStart: compositionStart)
+                let text = merged?.text ?? MobileMarkdownTextView.conflictText(typed: typed, outside: outside)
+                syncedText = text
+                replaceText(in: view, with: text, selection: merged?.selection ?? view.selectedRange)
+                if !MarkdownTextFormat.identicalText(text, outside) { parent.text = text }
+                if merged == nil { parent.onConflict() }
+                return
             }
-            guard text != syncedText else { return }
-            syncedText = text
-            parent.text = text
+            guard !MarkdownTextFormat.identicalText(typed, syncedText) else { return }
+            syncedText = typed
+            parent.text = typed
         }
 
         private func publishFocus(_ focused: Bool) {
