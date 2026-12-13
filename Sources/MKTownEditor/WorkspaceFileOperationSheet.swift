@@ -26,6 +26,20 @@ enum WorkspaceFileAction: Identifiable, Sendable {
     }
 }
 
+struct WorkspaceOperationErrorMessage: View {
+    let message: String
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            Text(message)
+            ScrollView { Text(message).frame(maxWidth: .infinity, alignment: .leading) }
+        }
+        .frame(maxHeight: 120, alignment: .topLeading)
+        .foregroundStyle(.red)
+        .textSelection(.enabled)
+    }
+}
+
 struct WorkspaceFileOperationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var workspaceStore: WorkspaceStore
@@ -126,7 +140,7 @@ struct WorkspaceFileOperationSheet: View {
                 .frame(height: min(180, CGFloat(max(1, plan.changes.count)) * 54))
             }
             if isWorking { ProgressView("リンクを確認中…") }
-            if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+            if let errorMessage { WorkspaceOperationErrorMessage(message: errorMessage) }
             HStack {
                 Spacer()
                 Button(isWorking ? "中止" : "キャンセル") {
@@ -284,7 +298,12 @@ struct WorkspaceFileOperationSheet: View {
                 if let movePlan, needsPlan {
                     appliedMove = true
                     try Task.checkCancellation()
-                    try movePlan.validateAppliedData()
+                    let validation = Task.detached(priority: .userInitiated) {
+                        try movePlan.validateAppliedData()
+                    }
+                    try await withTaskCancellationHandler { try await validation.value }
+                        onCancel: { validation.cancel() }
+                    try Task.checkCancellation()
                     try workspaceStore.applyOpenBufferChanges(in: movePlan)
                 }
                 switch action {
@@ -318,7 +337,7 @@ struct WorkspaceFileOperationSheet: View {
                         }.value
                         errorMessage = cancelled ? nil : error.localizedDescription
                     } catch {
-                        errorMessage = WorkspaceFileOperationError.rollbackFailed.localizedDescription
+                        errorMessage = error.localizedDescription
                     }
                     plan = nil
                 } else {

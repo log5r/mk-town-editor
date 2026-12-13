@@ -78,7 +78,7 @@ struct WorkspaceReplaceSheet: View {
                 .frame(height: 330)
             }
             if isWorking { ProgressView(isApplying ? "置換中…" : "差分を確認中…") }
-            if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+            if let errorMessage { WorkspaceOperationErrorMessage(message: errorMessage) }
             HStack {
                 Spacer()
                 Button("閉じる") { invalidatePlan(); dismiss() }

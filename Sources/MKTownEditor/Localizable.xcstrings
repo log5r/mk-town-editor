@@ -8082,26 +8082,6 @@
         }
       }
     },
-    "変更の復元に失敗しました。ファイルを確認してください。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not restore changes. Check the files."
-          }
-        }
-      }
-    },
-    "変更の復元に失敗しました。対象ファイルを確認してください。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not restore changes. Check the affected files."
-          }
-        }
-      }
-    },
     "変更ファイル" : {
       "localizations" : {
         "en" : {
@@ -9794,6 +9774,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Missing attachments (%lld)"
+          }
+        }
+      }
+    },
+    "次の項目を復元できませんでした。内容を確認してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not restore the following items. Check their contents."
           }
         }
       }
