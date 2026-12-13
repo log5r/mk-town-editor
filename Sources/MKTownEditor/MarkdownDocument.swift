@@ -267,6 +267,13 @@ struct MarkdownDocument: FileDocument {
                 throw UnrepresentableTextError()
             }
         }
+        #else
+        // Mark newly entered NULs as UTF-8 so the saved document can be reopened.
+        if !format.hasUTF8BOM && text.utf8.contains(0) {
+            var marked = format
+            marked.hasUTF8BOM = true
+            return marked.encode(text)
+        }
         #endif
         return format.encode(text)
     }
