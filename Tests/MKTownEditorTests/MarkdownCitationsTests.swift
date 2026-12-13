@@ -52,6 +52,99 @@ final class MarkdownCitationsTests: XCTestCase {
         XCTAssertTrue(converted.contains("`[@book1]`"))
     }
 
+    func testRichCopyOnlyIncludesSelectedCitationsInAllFormats() async throws {
+        let (directory, document) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        try await MarkdownRichClipboard.copyAsync("Cite [@book1] and [@book1].", documentURL: document, to: board)
+        let html = try XCTUnwrap(board.string(forType: .html))
+        let plain = try XCTUnwrap(board.string(forType: .string))
+        let rtf = try XCTUnwrap(board.data(forType: .rtf))
+        let rich = try XCTUnwrap(NSAttributedString(rtf: rtf, documentAttributes: nil))
+        for text in [html, plain, rich.string] {
+            XCTAssertTrue(text.contains("Cite [2] and [2]."))
+            XCTAssertTrue(text.contains("2. Yamada, Taro"))
+            XCTAssertEqual(text.components(separatedBy: "Second").count, 2)
+            XCTAssertFalse(text.contains("Smith"))
+            XCTAssertFalse(text.contains("First"))
+        }
+
+        let other = try MarkdownRichClipboard.payload(for: "Cite [@smith2020].", documentURL: document)
+        XCTAssertTrue(other.html.contains("Cite [1]."))
+        XCTAssertTrue(other.plainText.contains("Smith"))
+        XCTAssertFalse(other.html.contains("Yamada"))
+        XCTAssertFalse(other.plainText.contains("Second"))
+    }
+
+    func testExportAndWordPressOnlyIncludeCitedReferences() async throws {
+        let (directory, document) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let markdown = "Text[^1] and `[@smith2020]` and \\[@smith2020].\n\n[^1]: Cite [@book1]."
+        let html = MarkdownHTMLExporter.render(markdown, documentURL: document)
+        let config = PublicationConfiguration(provider: .wordpress, endpoint: "https://example.com",
+            account: "writer", title: "Notes", slug: "notes", mode: .draft)
+        let plan = try await PublicationPlan.makeAsync(config, markdown: markdown, documentURL: document,
+                                                       credential: "example")
+        let data = try XCTUnwrap(plan.request.httpBody)
+        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
+        let content = try XCTUnwrap(request["content"])
+        let catalog = try XCTUnwrap(MarkdownCitationCatalog.load(documentURL: document))
+        for text in [html, content, catalog.materialize(markdown)] {
+            XCTAssertTrue(text.contains("Cite [2]."))
+            XCTAssertTrue(text.contains("Yamada"))
+            XCTAssertFalse(text.contains("Smith"))
+        }
+    }
+
+    func testNonConsecutiveCitationsKeepCatalogNumbersInOrder() throws {
+        let (directory, document) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bib = directory.appendingPathComponent("references.bib")
+        let entries = try String(contentsOf: bib, encoding: .utf8) + "\n@book{third, author={Lee}, title={Third}}"
+        try entries.write(to: bib, atomically: true, encoding: .utf8)
+        let markdown = "<mark>[@third]</mark> then [@smith2020]."
+        let payload = try MarkdownRichClipboard.payload(for: markdown, documentURL: document)
+        XCTAssertTrue(payload.html.contains("<mark>[3]</mark> then [1]."))
+        let first = try XCTUnwrap(payload.plainText.range(of: "1. Smith"))
+        let third = try XCTUnwrap(payload.plainText.range(of: "3. Lee"))
+        XCTAssertLessThan(first.lowerBound, third.lowerBound)
+        XCTAssertFalse(payload.plainText.contains("Yamada"))
+    }
+
+    func testHiddenAndLiteralCitationsDoNotAddReferences() throws {
+        let (directory, document) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let markdown = """
+        ---
+        title: "[@smith2020]"
+        ---
+        <!-- Ignore
+
+        [@smith2020]
+
+        -->
+        > ~~~
+        > [@smith2020]
+        > ~~~
+
+        📚 Cite [@book1].
+        """
+        let catalog = try XCTUnwrap(MarkdownCitationCatalog.load(documentURL: document))
+        let converted = catalog.materialize(markdown)
+        XCTAssertTrue(converted.contains("2\\. Yamada"))
+        XCTAssertTrue(converted.contains("> [@smith2020]"))
+        let payload = try MarkdownRichClipboard.payload(for: markdown, documentURL: document)
+        for text in [converted, payload.html, payload.plainText] {
+            XCTAssertTrue(text.contains("Cite [2]."))
+            XCTAssertTrue(text.contains("Yamada"))
+            XCTAssertFalse(text.contains("Smith"))
+        }
+        let literal = "<code>[@smith2020]</code> and [@missing] and <!-- [@book1] -->"
+        XCTAssertFalse(MarkdownHTMLExporter.render(literal, documentURL: document).contains("class=\"bibliography\""))
+    }
+
     func testCitationInCodeFenceDoesNotCreateBibliography() throws {
         let (directory, document) = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -180,6 +273,8 @@ final class MarkdownCitationsTests: XCTestCase {
         XCTAssertTrue(rendered.string.contains("参考文献"))
         let html = MarkdownHTMLExporter.render(markdown, documentURL: document)
         XCTAssertFalse(html.contains("[@book1]"))
+        XCTAssertTrue(html.contains("2. Yamada"))
+        XCTAssertFalse(html.contains("Smith"))
         XCTAssertTrue(html.contains("class=\"bibliography\""))
         XCTAssertFalse(MarkdownAnalysis("| a |\n|---|\n| b |").containsCitationSyntax)
     }

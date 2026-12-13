@@ -39,7 +39,7 @@ enum MarkdownHTMLExporter {
                        preset: MarkdownExportPreset = .standard, printLayout: Bool = false,
                        dialect: MarkdownDialect = .extended, images: ImageSource = .embedBase64,
                        outputURL: URL? = nil) -> String {
-        let analysis = MarkdownAnalysis(markdown, dialect: dialect)
+        let analysis = exportAnalysis(markdown, dialect: dialect)
         let bodyFontSize = CGFloat(preset.fontSize)
         let mathImages = formulas(in: analysis, bodyFontSize: bodyFontSize)
             .reduce(into: [String: String]()) { values, item in
@@ -61,7 +61,7 @@ enum MarkdownHTMLExporter {
                             preset: MarkdownExportPreset = .standard, printLayout: Bool = false,
                             dialect: MarkdownDialect = .extended, images: ImageSource = .embedBase64,
                             outputURL: URL? = nil) async throws -> String {
-        let analysis = try await DocumentWork.perform { MarkdownAnalysis(markdown, dialect: dialect) }
+        let analysis = try await DocumentWork.perform { exportAnalysis(markdown, dialect: dialect) }
         let bodyFontSize = CGFloat(preset.fontSize)
         let items = try await DocumentWork.perform { formulas(in: analysis, bodyFontSize: bodyFontSize) }
         var mathImages: [String: String] = [:]
@@ -158,6 +158,18 @@ enum MarkdownHTMLExporter {
         "\(Double(value))em".replacingOccurrences(of: ".0em", with: "em")
     }
 
+    private static func exportAnalysis(_ markdown: String, dialect: MarkdownDialect) -> MarkdownAnalysis {
+        let analysis = MarkdownAnalysis(markdown, dialect: dialect)
+        // 段落をまたぐコメントも、引用を解決する前に本文から除く。
+        guard dialect == .extended, markdown.contains("[@"), markdown.contains("<!--") else { return analysis }
+        return MarkdownSafeHTML.excludingComments(from: analysis).analysis
+    }
+
+    private struct RenderContext {
+        let document: DocumentContext
+        let bibliography: MarkdownCitationCatalog.Bibliography
+    }
+
     /// `checkCancellation` は非同期の書き出しでだけ取り消しを確かめる。同期の描画は確認しない（`{}`）。
     static func renderPrepared<Failure>(_ analysis: MarkdownAnalysis, documentURL: URL?,
                                         preset: MarkdownExportPreset, printLayout: Bool,
@@ -166,13 +178,14 @@ enum MarkdownHTMLExporter {
         let anchors = Dictionary(uniqueKeysWithValues: MarkdownHeadingIndex(analysis: analysis).anchors.map {
             ($0.entry.id, $0.slug)
         })
-        var context = DocumentContext(fileURL: documentURL, markdownDialect: dialect)
-        context.crossReferences = analysis.crossReferences
+        var document = DocumentContext(fileURL: documentURL, markdownDialect: dialect)
+        document.crossReferences = analysis.crossReferences
         // コードブロックの字句は書き出し1回につき1度だけ求め、PDF・印刷・スライドなどでも同じ結果を使う。
-        context.codeSyntaxTokens = try CodeSyntaxAnalyzer.tokens(forCodeBlocksIn: analysis, checkCancellation: checkCancellation)
+        document.codeSyntaxTokens = try CodeSyntaxAnalyzer.tokens(forCodeBlocksIn: analysis, checkCancellation: checkCancellation)
         // 参考文献は書き出し1回につき1度だけ解決し、段落ごとに読み直さない。
-        context.citationCatalog = dialect == .extended && analysis.containsCitationSyntax
+        let catalog = dialect == .extended && analysis.containsCitationSyntax
             ? MarkdownCitationCatalog.load(documentURL: documentURL) ?? .empty : .empty
+        let context = RenderContext(document: document, bibliography: .init(catalog))
         var body = sequence(analysis.rootBlocks, analysis: analysis,
                             context: context, anchors: anchors)
         for note in analysis.footnotes.entries {
@@ -191,14 +204,21 @@ enum MarkdownHTMLExporter {
             }
             body += "</ol></section>"
         }
-        if dialect == .extended,
-           let catalog = context.citationCatalog,
-           catalog.hasCitation(in: analysis) {
-            body += "<section class=\"bibliography\"><h2>\(escape(String(localized: "参考文献")))</h2><ol>"
-            for entry in catalog.entries {
-                body += "<li>\(escape(entry.bibliographyText))</li>"
+        let cited = context.bibliography.entries
+        if !cited.isEmpty {
+            body += "<section class=\"bibliography\"><h2>\(escape(String(localized: "参考文献")))</h2>"
+            if context.bibliography.needsExplicitNumbers {
+                for (number, entry) in cited {
+                    body += "<p>\(number). \(escape(entry.bibliographyText))</p>"
+                }
+            } else {
+                body += "<ol>"
+                for (_, entry) in cited {
+                    body += "<li>\(escape(entry.bibliographyText))</li>"
+                }
+                body += "</ol>"
             }
-            body += "</ol></section>"
+            body += "</section>"
         }
         let title = MarkdownOutline.entries(in: analysis).first.map { visibleText($0.title) }
             ?? documentURL?.deletingPathExtension().lastPathComponent ?? String(localized: "無題")
@@ -259,7 +279,7 @@ enum MarkdownHTMLExporter {
     }
 
     private static func sequence(_ blocks: [MarkdownBlock], analysis: MarkdownAnalysis,
-                                 context: DocumentContext, anchors: [Int: String]) -> String {
+                                 context: RenderContext, anchors: [Int: String]) -> String {
         var html = ""
         var index = 0
         while index < blocks.count {
@@ -310,7 +330,7 @@ enum MarkdownHTMLExporter {
     }
 
     private static func element(_ block: MarkdownBlock, analysis: MarkdownAnalysis,
-                                context: DocumentContext, anchors: [Int: String]) -> String {
+                                context: RenderContext, anchors: [Int: String]) -> String {
         switch block.kind {
         case .blank: return ""
         case let .heading(level):
@@ -318,15 +338,15 @@ enum MarkdownHTMLExporter {
             return "<h\(level) id=\"\(anchor)\">\(inline(block.content, analysis: analysis, context: context, textScale: headingFontScale(level: level)))</h\(level)>\n"
         case .paragraph:
             if analysis.crossReferences.markerBlockIDs.contains(block.id) { return "" }
-            if let media = MarkdownMedia(block, dialect: context.markdownDialect) {
+            if let media = MarkdownMedia(block, dialect: context.document.markdownDialect) {
                 let label = escape(media.label)
-                if let url = media.localURL(in: context) {
+                if let url = media.localURL(in: context.document) {
                     guard let destination = mediaDestination(url) else { return "<p>\(label)</p>\n" }
                     return "<p><a href=\"\(escape(destination))\">\(label)</a></p>\n"
                 }
                 return "<p>\(escape(String(localized: "\(media.label)（再生不可）")))</p>\n"
             }
-            if let definitions = MarkdownDefinitionList(block, dialect: context.markdownDialect) {
+            if let definitions = MarkdownDefinitionList(block, dialect: context.document.markdownDialect) {
                 let entries = definitions.entries.map { entry in
                     "<dt>\(inline(entry.term, analysis: analysis, context: context))</dt>" +
                         entry.definitions.map {
@@ -336,7 +356,7 @@ enum MarkdownHTMLExporter {
                 return "<dl>\(entries)</dl>\n"
             }
             let target = analysis.crossReferences.target(forBlockID: block.id)
-            if context.markdownDialect == .extended,
+            if context.document.markdownDialect == .extended,
                let formula = MarkdownMath.displayFormula(block.content) {
                 let id = target.map { " id=\"\(escape($0.key))\"" } ?? ""
                 let number = target.map { "<span class=\"number\">\(escape($0.label))</span>" } ?? ""
@@ -361,7 +381,7 @@ enum MarkdownHTMLExporter {
             return "<blockquote>\n\(content)</blockquote>\n"
         case .codeBlock:
             let language = block.codeLanguage.map { " class=\"language-\(escape($0))\"" } ?? ""
-            return "<pre><code\(language)>\(highlightedCode(block.content, language: block.codeLanguage, tokens: context.codeSyntaxTokens?[block.id]))</code></pre>\n"
+            return "<pre><code\(language)>\(highlightedCode(block.content, language: block.codeLanguage, tokens: context.document.codeSyntaxTokens?[block.id]))</code></pre>\n"
         case .horizontalRule: return "<hr>\n"
         case .table:
             guard let table = block.table else { return "" }
@@ -388,22 +408,24 @@ enum MarkdownHTMLExporter {
 
     /// `textScale` は書き出す場所の文字の大きさの、本文に対する倍率。インライン数式の大きさに使う。
     private static func inline(_ markdown: String, analysis: MarkdownAnalysis,
-                               context: DocumentContext, textScale: CGFloat = 1) -> String {
+                               context render: RenderContext, textScale: CGFloat = 1) -> String {
+        let context = render.document
         let cross = context.crossReferences?.placeholders(in: markdown)
         let linked = cross?.text ?? markdown
-        let cited = context.markdownDialect == .extended && linked.contains("[@")
-            ? MarkdownCitationCatalog.resolved(for: context)?.replaceInline(linked) ?? linked
-            : linked
         let extensions: (text: String, items: [(String, MarkdownInlineExtensions.Item)]) = context.markdownDialect == .extended
-            ? MarkdownInlineExtensions.placeholders(in: cited) : (cited, [])
+            ? MarkdownInlineExtensions.placeholders(in: linked) : (linked, [])
         let emoji = context.markdownDialect == .extended
             ? MarkdownEmoji.replace(in: extensions.text) : extensions.text
+        let cited = render.bibliography.replaceInline(MarkdownSafeHTML.previewMarkdown(emoji))
         let layout = MarkdownImageLayout.parse(
-            MarkdownRenderer.resolveReferences(
-                in: MarkdownSafeHTML.previewMarkdown(emoji), using: analysis.references))
+            MarkdownRenderer.resolveReferences(in: cited, using: analysis.references))
         let math: (text: String, formulas: [(String, MarkdownMath.Formula)]) = context.markdownDialect == .extended
             ? MarkdownMath.placeholders(in: layout.markdown) : (layout.markdown, [])
         let resolved = math.text
+        func extensionHTML(_ item: MarkdownInlineExtensions.Item) -> String {
+            let content = render.bibliography.replaceInline(item.content)
+            return "<\(item.kind.rawValue)>\(escape(MarkdownEmoji.replace(in: content)))</\(item.kind.rawValue)>"
+        }
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible
@@ -418,9 +440,8 @@ enum MarkdownHTMLExporter {
                 fallback = fallback.replacingOccurrences(of: token,
                     with: "<a href=\"#\(escape(target.key))\">\(escape(target.label))</a>")
             }
-            for (token, item) in extensions.items {
-                fallback = fallback.replacingOccurrences(of: token,
-                    with: "<\(item.kind.rawValue)>\(escape(MarkdownEmoji.replace(in: item.content)))</\(item.kind.rawValue)>")
+            for (token, item) in extensions.items where fallback.contains(token) {
+                fallback = fallback.replacingOccurrences(of: token, with: extensionHTML(item))
             }
             return fallback
         }
@@ -467,9 +488,8 @@ enum MarkdownHTMLExporter {
             html = html.replacingOccurrences(of: token,
                 with: "<a href=\"#\(escape(target.key))\">\(escape(target.label))</a>")
         }
-        for (token, item) in extensions.items {
-            html = html.replacingOccurrences(of: token,
-                with: "<\(item.kind.rawValue)>\(escape(MarkdownEmoji.replace(in: item.content)))</\(item.kind.rawValue)>")
+        for (token, item) in extensions.items where html.contains(token) {
+            html = html.replacingOccurrences(of: token, with: extensionHTML(item))
         }
         return html
     }
