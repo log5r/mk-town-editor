@@ -113,6 +113,23 @@ final class MarkdownCitationsTests: XCTestCase {
         XCTAssertFalse(payload.plainText.contains("Yamada"))
     }
 
+    func testConverterLimitsInlineCodeToItsBlockOrCell() throws {
+        let (directory, document) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let catalog = try XCTUnwrap(MarkdownCitationCatalog.load(documentURL: document))
+        for source in [
+            "A literal ` here.\n\nCite [@book1].\n\nAnother literal ` here.",
+            "> A literal ` here.\n>\n> Cite [@book1].\n>\n> Another literal ` here.",
+            "| A | B | C |\n|---|---|---|\n| ` | Cite [@book1]. | ` |"
+        ] {
+            let converted = catalog.materialize(source)
+            XCTAssertTrue(converted.contains("Cite [2]."), source)
+            XCTAssertTrue(converted.contains("Yamada"), source)
+        }
+        let multiline = "Code `on two\nlines [@smith2020]` here."
+        XCTAssertEqual(catalog.materialize(multiline), multiline)
+    }
+
     func testHiddenAndLiteralCitationsDoNotAddReferences() throws {
         let (directory, document) = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }

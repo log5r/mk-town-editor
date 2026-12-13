@@ -20,8 +20,34 @@ enum MarkdownSafeHTML {
         var excluded = parsed.blocks.filter { isLiteralBlock($0, dialect: parsed.dialect) }.map(\.sourceRange)
         if let frontMatter = parsed.frontMatter { excluded.append(frontMatter.sourceRange) }
         let prose = MarkdownAnalysis.maskedRegions(in: source, ranges: excluded + comments)
-        let code = MarkdownInlineSyntax.codeSpanRanges(in: prose)
+        let code = inlineCodeRanges(in: prose, analysis: parsed)
         return (MarkdownAnalysis.maskedRegions(in: prose, ranges: code), parsed.references, parsed.source)
+    }
+
+    // 別の段落や表のセルにあるバッククォートを対にすると、その間の引用や添付が消えてしまう。
+    private static func inlineCodeRanges(in prose: String, analysis: MarkdownAnalysis) -> [NSRange] {
+        guard prose.contains("`") else { return [] }
+        let text = prose as NSString
+        var scopes = analysis.footnotes.definitionRanges
+        for block in analysis.blocks {
+            switch block.kind {
+            case .paragraph, .heading, .unorderedList, .orderedList:
+                scopes.append(block.sourceRange)
+            case .table:
+                if let table = block.table {
+                    scopes += MarkdownTableEditing.cellSourceRanges(
+                        in: analysis.source as NSString, table: table, startingAt: block.sourceRange.location)
+                }
+            case .quote, .codeBlock, .horizontalRule, .blank:
+                // 引用の中身は個々の子ブロックで調べる。
+                break
+            }
+        }
+        return scopes.flatMap { scope in
+            MarkdownInlineSyntax.codeSpanRanges(in: text.substring(with: scope)).map {
+                NSRange(location: scope.location + $0.location, length: $0.length)
+            }
+        }
     }
 
     private static func isLiteralBlock(_ block: MarkdownBlock, dialect: MarkdownDialect) -> Bool {
