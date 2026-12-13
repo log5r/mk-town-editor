@@ -84,6 +84,7 @@ struct CollaborationSheet: View {
                                   selection.length == 0)
                     }
                 }
+                .disabled(!session.canSendChanges)
                 Text("編集画面で範囲を選んでからコメントを追加してください。")
                     .font(.caption).foregroundStyle(.secondary)
                 List(session.comments) { comment in
@@ -113,6 +114,7 @@ struct CollaborationSheet: View {
                         }
                     }
                 }
+                .disabled(!session.canSendChanges)
             }
             if let error = session.error {
                 Text(error).foregroundStyle(.red).textSelection(.enabled)

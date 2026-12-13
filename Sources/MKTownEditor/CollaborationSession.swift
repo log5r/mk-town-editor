@@ -9,7 +9,7 @@ struct NearbyRoom: Identifiable, Equatable {
     let host: String
 }
 
-private enum CollaborationPacket: Codable {
+enum CollaborationPacket: Codable {
     case state(CollaborativeDocument)
     case delta(CollaborativeDocument.Delta)
 }
@@ -25,7 +25,8 @@ final class CollaborationSession: NSObject, ObservableObject {
     enum Role { case host, guest }
     @Published private(set) var role: Role?
     @Published private(set) var code = ""
-    @Published private(set) var currentText = ""
+    @Published private(set) var pendingTextID: UUID?
+    @Published private(set) var canSendChanges = false
     @Published private(set) var comments: [CollaborativeDocument.Comment] = []
     @Published private(set) var nearbyRooms: [NearbyRoom] = []
     @Published private(set) var participantNames: [String] = []
@@ -38,7 +39,7 @@ final class CollaborationSession: NSObject, ObservableObject {
     private var browser: MCNearbyServiceBrowser?
     private var foundPeers: [String: MCPeerID] = [:]
     private var roomID: UUID?
-    private var guestReady = false
+    private var isApplyingText = false
     private var activeTitle = ""
     /// Bonjour type for Multipeer Connectivity; Support/Info.plist must list `_<type>._tcp` and `_<type>._udp`.
     static let serviceType = "mktown-collab"
@@ -68,10 +69,9 @@ final class CollaborationSession: NSObject, ObservableObject {
         activeTitle = title
         code = String(format: "%06d", Int.random(in: 0...999_999))
         document = CollaborativeDocument(text: text, roomID: room, siteID: UUID().uuidString)
-        currentText = text
         comments = []
         role = .host
-        guestReady = true
+        canSendChanges = true
         advertiser.startAdvertisingPeer()
     }
 
@@ -95,13 +95,18 @@ final class CollaborationSession: NSObject, ObservableObject {
         guard let target = foundPeers[room.id], let session,
               let id = UUID(uuidString: room.id), code.count == 6,
               code.allSatisfy(\.isNumber) else { return }
+        beginGuestSession(roomID: id, title: room.title, code: code)
+        browser?.invitePeer(target, to: session, withContext: Data(code.utf8), timeout: 30)
+    }
+
+    func beginGuestSession(roomID id: UUID, title: String, code: String) {
+        canSendChanges = false
+        pendingTextID = nil
         self.code = code
         roomID = id
-        activeTitle = room.title
+        activeTitle = title
         document = CollaborativeDocument(text: "", roomID: id, siteID: UUID().uuidString)
         role = .guest
-        guestReady = false
-        browser?.invitePeer(target, to: session, withContext: Data(code.utf8), timeout: 30)
     }
 
     func reconnect() {
@@ -127,30 +132,44 @@ final class CollaborationSession: NSObject, ObservableObject {
         roomID = nil
         code = ""
         activeTitle = ""
-        guestReady = false
+        pendingTextID = nil
+        canSendChanges = false
+        comments = []
     }
 
-    func localChange(_ text: String) {
-        guard var document, isActive, role != .guest || guestReady else { return }
+    func applyPendingText(_ apply: (String) -> Bool) {
+        // didChangeText can synchronously trigger another attempt while the editor is updating.
+        guard let id = pendingTextID, let document, !isApplyingText else { return }
+        isApplyingText = true
+        defer { isApplyingText = false }
+        guard apply(document.text), pendingTextID == id else { return }
+        pendingTextID = nil
+        if !canSendChanges { canSendChanges = true }
+    }
+
+    @discardableResult
+    func localChange(_ text: String) -> CollaborativeDocument.Delta? {
+        guard var document, canSendChanges else { return nil }
         guard text.count <= 20_000, document.atomCount <= 50_000 else {
             stop()
             error = String(localized: "共同編集の上限に達したため、接続を終了しました。文書の編集は続けられます。")
-            return
+            return nil
         }
         let delta = document.edit(to: text)
         guard document.atomCount <= 50_000 else {
             stop()
             error = String(localized: "共同編集の上限に達したため、接続を終了しました。文書の編集は続けられます。")
-            return
+            return nil
         }
-        guard !delta.isEmpty else { return }
+        guard !delta.isEmpty else { return nil }
         self.document = document
-        currentText = document.text
+        if pendingTextID != nil { pendingTextID = nil }
         send(.delta(delta))
+        return delta
     }
 
     func addComment(author: String, text: String, utf16Range: NSRange) {
-        guard var document,
+        guard canSendChanges, var document,
               let range = document.characterRange(for: utf16Range),
               let delta = document.addComment(author: author, text: text, range: range) else { return }
         self.document = document
@@ -159,14 +178,14 @@ final class CollaborationSession: NSObject, ObservableObject {
     }
 
     func reply(to id: UUID, author: String, text: String) {
-        guard var document, let delta = document.reply(to: id, author: author, text: text) else { return }
+        guard canSendChanges, var document, let delta = document.reply(to: id, author: author, text: text) else { return }
         self.document = document
         comments = document.comments
         send(.delta(delta))
     }
 
     func resolve(_ id: UUID) {
-        guard var document, let delta = document.resolveComment(id) else { return }
+        guard canSendChanges, var document, let delta = document.resolveComment(id) else { return }
         self.document = document
         comments = document.comments
         send(.delta(delta))
@@ -190,7 +209,7 @@ final class CollaborationSession: NSObject, ObservableObject {
     }
 
     private func send(_ packet: CollaborationPacket, to peers: [MCPeerID]? = nil) {
-        guard let session else { return }
+        guard canSendChanges, let session else { return }
         let recipients = peers ?? session.connectedPeers
         guard !recipients.isEmpty else { return }
         do {
@@ -204,15 +223,15 @@ final class CollaborationSession: NSObject, ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func receive(_ data: Data, from peer: MCPeerID) {
+    func receive(_ data: Data, from peer: MCPeerID) {
         guard data.count <= 5_000_000, var document,
               let packet = try? JSONDecoder().decode(CollaborationPacket.self, from: data) else { return }
+        let previousText = document.text
         var relay: CollaborationPacket?
         switch packet {
         case .state(let incoming):
             guard incoming.roomID == document.roomID else { return }
             document.merge(incoming)
-            if role == .guest { guestReady = true }
             if isHost { relay = .state(document) }
         case .delta(let delta):
             guard delta.inserts.count <= 50_000, delta.deletes.count <= 50_000,
@@ -227,7 +246,13 @@ final class CollaborationSession: NSObject, ObservableObject {
             return
         }
         self.document = document
-        currentText = text
+        // A delta may precede the first full state. Merge it but wait for that state
+        // before replacing the guest's document, even when the shared text is empty.
+        if !canSendChanges, pendingTextID == nil {
+            if case .state = packet { pendingTextID = UUID() }
+        } else if !MarkdownTextFormat.identicalText(previousText, text) {
+            pendingTextID = UUID()
+        }
         comments = document.comments
         if let relay {
             send(relay, to: session?.connectedPeers.filter { $0 != peer })
