@@ -4,9 +4,38 @@ import XCTest
 @testable import MKTownEditor
 
 final class CollaborativeDocumentTests: XCTestCase {
-    @MainActor
+    func testDefaultDiscoveryPublishesOnlyRoomIDAndGenericTitle() {
+        let id = UUID()
+        let expected = ["room": id.uuidString, "title": String(localized: "共同編集セッション")]
+        let advertisement = CollaborationAdvertisement(roomID: id, displayName: "Writer")
+        XCTAssertEqual(advertisement.discoveryInfo, expected)
+        XCTAssertEqual(advertisement.peerName, "Writer-" + id.uuidString.prefix(4))
+
+        let blank = CollaborationAdvertisement(roomID: id, displayName: "  ", sessionName: " \n　")
+        XCTAssertEqual(blank.discoveryInfo, expected)
+        XCTAssertEqual(blank.peerName, advertisement.peerName)
+    }
+
+    func testDiscoveryMatchesThePreviewForCustomSessionNames() {
+        let id = UUID()
+        let advertisement = CollaborationAdvertisement(roomID: id, displayName: " Alice ", sessionName: "  読書会 📖  ")
+        XCTAssertEqual(advertisement.title, "読書会 📖")
+        XCTAssertEqual(advertisement.peerName, "Alice-" + id.uuidString.prefix(4))
+        XCTAssertEqual(advertisement.discoveryInfo, ["room": id.uuidString, "title": advertisement.title])
+    }
+
+    func testSessionNameLimitsPreserveWholeCharacters() {
+        let long = CollaborationAdvertisement(roomID: UUID(), displayName: "A",
+                                             sessionName: String(repeating: "あ", count: 71))
+        XCTAssertEqual(long.title, String(repeating: "あ", count: 70))
+        let emoji = CollaborationAdvertisement(roomID: UUID(), displayName: "A",
+                                              sessionName: String(repeating: "📖", count: 70))
+        XCTAssertEqual(emoji.title, String(repeating: "📖", count: 62))
+        XCTAssertEqual(emoji.discoveryInfo["title"], emoji.title)
+    }
+
     func testPeerNameRespectsMultipeerUTF8Limit() {
-        let value = CollaborationSession.peerDisplayName(String(repeating: "あ", count: 50))
+        let value = CollaborationAdvertisement.peerDisplayName(String(repeating: "あ", count: 50))
         XCTAssertLessThanOrEqual(value.utf8.count, 63)
         XCTAssertFalse(value.isEmpty)
     }

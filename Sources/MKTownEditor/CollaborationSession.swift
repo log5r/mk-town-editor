@@ -9,6 +9,41 @@ struct NearbyRoom: Identifiable, Equatable {
     let host: String
 }
 
+/// The sheet previews exactly what nearby browsers can see before joining.
+struct CollaborationAdvertisement {
+    let roomID: UUID
+    let title: String
+    let peerName: String
+
+    var discoveryInfo: [String: String] {
+        ["room": roomID.uuidString, "title": title]
+    }
+
+    init(roomID: UUID, displayName: String, sessionName: String = "") {
+        self.roomID = roomID
+        // A DNS-SD TXT string includes the key and "=" in its 255-byte limit.
+        let name = sessionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = Self.boundedName(name.prefix(70), maxBytes: 255 - "title=".utf8.count)
+        title = prefix.isEmpty ? String(localized: "共同編集セッション") : prefix
+        peerName = Self.peerDisplayName(displayName, id: roomID)
+    }
+
+    static func peerDisplayName(_ name: String, id: UUID = UUID()) -> String {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = boundedName(clean[...], maxBytes: 58)
+        return (prefix.isEmpty ? "Writer" : prefix) + "-" + id.uuidString.prefix(4)
+    }
+
+    private static func boundedName(_ name: Substring, maxBytes: Int) -> String {
+        var result = ""
+        for character in name {
+            guard result.utf8.count + character.utf8.count <= maxBytes else { break }
+            result.append(character)
+        }
+        return result
+    }
+}
+
 enum CollaborationPacket: Codable {
     case state(CollaborativeDocument)
     case delta(CollaborativeDocument.Delta)
@@ -48,25 +83,25 @@ final class CollaborationSession: NSObject, ObservableObject {
     var isHost: Bool { role == .host }
     var roomTitle: String { activeTitle }
 
-    func host(text: String, title: String, displayName: String) {
+    func host(text: String, advertisement: CollaborationAdvertisement) {
         guard text.count <= 20_000 else {
             error = String(localized: "共同編集は20,000文字以下の文書で開始できます。")
             return
         }
         stop()
-        let room = UUID()
-        let peer = makePeer(displayName)
+        let room = advertisement.roomID
+        let peer = MCPeerID(displayName: advertisement.peerName)
         let session = MCSession(peer: peer, securityIdentity: nil, encryptionPreference: .required)
         session.delegate = self
         let advertiser = MCNearbyServiceAdvertiser(peer: peer,
-            discoveryInfo: ["room": room.uuidString, "title": String(title.prefix(70))],
+            discoveryInfo: advertisement.discoveryInfo,
             serviceType: Self.serviceType)
         advertiser.delegate = self
         self.peerID = peer
         self.session = session
         self.advertiser = advertiser
         roomID = room
-        activeTitle = title
+        activeTitle = advertisement.title
         code = String(format: "%06d", Int.random(in: 0...999_999))
         document = CollaborativeDocument(text: text, roomID: room, siteID: UUID().uuidString)
         comments = []
@@ -78,7 +113,7 @@ final class CollaborationSession: NSObject, ObservableObject {
     func browse(displayName: String) {
         if browser != nil { return }
         if peerID == nil {
-            let peer = makePeer(displayName)
+            let peer = MCPeerID(displayName: CollaborationAdvertisement.peerDisplayName(displayName))
             peerID = peer
             let session = MCSession(peer: peer, securityIdentity: nil, encryptionPreference: .required)
             session.delegate = self
@@ -189,23 +224,6 @@ final class CollaborationSession: NSObject, ObservableObject {
         self.document = document
         comments = document.comments
         send(.delta(delta))
-    }
-
-    private func makePeer(_ name: String) -> MCPeerID {
-        MCPeerID(displayName: Self.peerDisplayName(name))
-    }
-
-    static func peerDisplayName(_ name: String) -> String {
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidate = clean.isEmpty ? "Writer" : clean
-        var prefix = ""
-        for character in candidate {
-            let next = prefix + String(character)
-            if next.utf8.count > 58 { break }
-            prefix = next
-        }
-        if prefix.isEmpty { prefix = "Writer" }
-        return prefix + "-" + String(UUID().uuidString.prefix(4))
     }
 
     private func send(_ packet: CollaborationPacket, to peers: [MCPeerID]? = nil) {
