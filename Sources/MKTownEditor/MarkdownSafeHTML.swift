@@ -16,10 +16,7 @@ enum MarkdownSafeHTML {
     /// Markdown のリンク書き換えに使う原文の UTF-16 位置と改行は変えない。
     static func resourceText(in source: String, analysis: MarkdownAnalysis)
         -> (text: String, references: [String: MarkdownReference], comments: [NSRange]) {
-        var comments: [NSRange] = []
-        if source.contains("<!--") {
-            _ = convert(source, analysis: analysis) { comments.append($0) }
-        }
+        let comments = source.contains("<!--") ? convert(source, analysis: analysis).comments : []
         // コメント内に同じラベルの定義やコードフェンスが先に現れる場合も、
         // コメントを除いた本文で最初の定義と実際のコードブロックを求める。
         let visible = MarkdownAnalysis.maskedRegions(in: source, ranges: comments)
@@ -31,16 +28,17 @@ enum MarkdownSafeHTML {
     }
 
     static func previewMarkdown(_ source: String) -> String {
-        convert(source)
+        convert(source).text
     }
 
-    private static func convert(_ source: String, analysis: MarkdownAnalysis? = nil,
-                                onComment: ((NSRange) -> Void)? = nil) -> String {
-        guard source.contains("<") else { return source }
+    private static func convert(_ source: String, analysis: MarkdownAnalysis? = nil)
+        -> (text: String, comments: [NSRange]) {
+        guard source.contains("<") else { return (source, []) }
+        var comments: [NSRange] = []
         let characters = Array(source)
         // 全文からコメントを集める場合だけ、文字単位の走査位置を原文の UTF-16 位置に対応させる。
         var offsets: [Int] = []
-        if analysis != nil || onComment != nil {
+        if analysis != nil {
             offsets.reserveCapacity(characters.count + 1)
             var offset = 0
             for character in characters {
@@ -96,7 +94,18 @@ enum MarkdownSafeHTML {
                 index += 4
                 while index < characters.count && !has("-->", at: index, in: characters) { index += 1 }
                 if index < characters.count { index += 3 }
-                onComment?(NSRange(location: offsets[start], length: offsets[index] - offsets[start]))
+                if let analysis {
+                    let end = offsets[index]
+                    comments.append(NSRange(location: offsets[start], length: end - offsets[start]))
+                    // コメント内で開いたフェンスが後続の本文を巻き込んだ場合だけ、
+                    // 次のコメントを探す前に残りのブロック境界を更新する。
+                    let covered = blocks.prefix { $0.sourceRange.location < end }
+                    if covered.contains(where: { $0.kind == .codeBlock && NSMaxRange($0.sourceRange) > end }) {
+                        let masked = MarkdownAnalysis.maskedRegions(in: source, ranges: comments)
+                        let updated = MarkdownAnalysis(masked, dialect: analysis.dialect)
+                        blocks = updated.blocks.drop { $0.sourceRange.location < end }
+                    }
+                }
                 continue
             }
             guard let tag = parseTag(at: index, in: characters) else {
@@ -140,7 +149,7 @@ enum MarkdownSafeHTML {
             }
         }
         for opened in openTags.reversed() { output += opened.suffix }
-        return output
+        return (output, comments)
     }
 
     private static func has(_ value: String, at index: Int, in characters: [Character],

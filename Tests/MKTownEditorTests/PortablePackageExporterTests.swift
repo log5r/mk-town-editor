@@ -254,6 +254,27 @@ final class PortablePackageExporterTests: XCTestCase {
         }
     }
 
+    func testFenceInsideCommentDoesNotHideFollowingLiteralCode() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = """
+        <!--
+        ```
+        -->
+
+        ~~~
+        <!-- literal code comment -->
+        ~~~
+
+        <!-- ![hidden](missing.png) -->
+        """
+        let plan = try PortablePackagePlanner.plan(source: source, documentURL: root.appendingPathComponent("note.md"))
+        XCTAssertTrue(plan.html.contains("literal code comment"))
+        XCTAssertFalse(plan.html.contains("missing.png"))
+        XCTAssertEqual(plan.markdown, source)
+        XCTAssertTrue(plan.assets.isEmpty)
+    }
+
     func testCommentedDefinitionDoesNotShadowVisibleReference() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
