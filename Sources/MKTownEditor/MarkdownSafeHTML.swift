@@ -21,11 +21,17 @@ enum MarkdownSafeHTML {
         // コメントを除いた本文で最初の定義と実際のコードブロックを求める。
         let htmlSource = emptyComments(in: source, ranges: comments)
         let parsed = comments.isEmpty ? analysis : MarkdownAnalysis(htmlSource, dialect: analysis.dialect)
-        var excluded = parsed.blocks.filter { $0.kind == .codeBlock }.map(\.sourceRange)
+        var excluded = parsed.blocks.filter { isLiteralBlock($0, dialect: parsed.dialect) }.map(\.sourceRange)
         if let frontMatter = parsed.frontMatter { excluded.append(frontMatter.sourceRange) }
         let prose = MarkdownAnalysis.maskedRegions(in: source, ranges: excluded + comments)
         let code = MarkdownInlineSyntax.codeSpanRanges(in: prose)
         return (MarkdownAnalysis.maskedRegions(in: prose, ranges: code), parsed.references, htmlSource)
+    }
+
+    private static func isLiteralBlock(_ block: MarkdownBlock, dialect: MarkdownDialect) -> Bool {
+        if block.kind == .codeBlock { return true }
+        return dialect == .extended && block.kind == .paragraph && block.content.contains("$$")
+            && MarkdownMath.displayFormula(block.content) != nil
     }
 
     /// 段落をまたぐコメントを描画前に空にする。行頭を空白にするとインデントコードに
@@ -74,12 +80,15 @@ enum MarkdownSafeHTML {
         while index < characters.count {
             // 描画と同じくインラインコードはブロックごとに扱う。コメントの中で
             // 始まったブロックは読み飛ばさず、原文の閉じ記号を優先する。
-            if let block = blocks.first, block.sourceRange.location <= offsets[index] {
+            if let analysis, let block = blocks.first, block.sourceRange.location <= offsets[index] {
                 blocks.removeFirst()
                 if block.sourceRange.location == offsets[index] {
                     codeRun = 0
                     openTags.removeAll(keepingCapacity: true)
-                    if block.kind == .codeBlock {
+                    // 数式やメディアの見出しも、描画時にインライン HTML を解釈しない。
+                    // メディア自体のパスは添付収集の対象に残す。
+                    if isLiteralBlock(block, dialect: analysis.dialect)
+                        || MarkdownMedia(block, dialect: analysis.dialect) != nil {
                         let end = NSMaxRange(block.sourceRange)
                         while index < characters.count && offsets[index] < end { index += 1 }
                     }
@@ -118,7 +127,9 @@ enum MarkdownSafeHTML {
                     // コメント内で開いたフェンスが後続の本文を巻き込んだ場合だけ、
                     // 次のコメントを探す前に残りのブロック境界を更新する。
                     let covered = blocks.prefix { $0.sourceRange.location < end }
-                    if covered.contains(where: { $0.kind == .codeBlock && NSMaxRange($0.sourceRange) > end }) {
+                    if covered.contains(where: {
+                        NSMaxRange($0.sourceRange) > end && isLiteralBlock($0, dialect: analysis.dialect)
+                    }) {
                         let masked = emptyComments(in: source, ranges: comments)
                         let updated = MarkdownAnalysis(masked, dialect: analysis.dialect)
                         blocks = updated.blocks.drop { $0.sourceRange.location < end }

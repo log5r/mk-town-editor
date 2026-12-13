@@ -240,12 +240,12 @@ final class PortablePackageExporterTests: XCTestCase {
         XCTAssertTrue(plan.html.contains("src=\"assets/photo.png\""))
     }
 
-    func testVisibleContentAfterIndentedCommentEndAndLiteralHTMLCodeIsPreserved() throws {
+    func testVisibleContentAfterIndentedCommentEndAndLiteralMarkersIsPreserved() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         try Data([1]).write(to: root.appendingPathComponent("public.png"))
         for prefix in ["<!--\n\n    draft\n    -->\n\n", "<code><!--</code> ",
-                       "<!-- note --> ", "---\ntitle: \"<!--\"\n---\n\n"] {
+                       "<!-- note --> ", "---\ntitle: \"<!--\"\n---\n\n", "$$\n\\text{<!--}\n$$\n\n"] {
             let plan = try PortablePackagePlanner.plan(source: prefix + "Public text ![visible](public.png)",
                 documentURL: root.appendingPathComponent("note.md"))
             XCTAssertTrue(plan.html.contains("Public text"), prefix)

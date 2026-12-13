@@ -262,9 +262,10 @@ final class LocalImagePreviewTests: XCTestCase {
                        [URL(string: "https://example.invalid/public.png")!])
     }
 
-    func testImagesAfterLeadingCommentAndYAMLCommentMarkerAreVisible() {
+    func testImagesAfterLeadingCommentAndLiteralMarkersAreVisible() {
         let url = URL(string: "https://example.invalid/public.png")!
-        for prefix in ["<!-- note --> ", "---\ntitle: \"<!--\"\n---\n\n"] {
+        for prefix in ["<!-- note --> ", "---\ntitle: \"<!--\"\n---\n\n",
+                       "$$\n\\text{<!--}\n$$\n\n", "!audio[<!--](voice.m4a)\n\n"] {
             let source = prefix + "![shown](\(url.absoluteString))"
             XCTAssertEqual(DocumentSnapshot(source: source).remoteImageURLs, [url], prefix)
             XCTAssertEqual(RemoteImageStore.referencedURLs(in: source), [url], prefix)
