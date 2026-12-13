@@ -240,6 +240,31 @@ final class PortablePackageExporterTests: XCTestCase {
         XCTAssertTrue(plan.html.contains("src=\"assets/photo.png\""))
     }
 
+    func testVisibleContentAfterIndentedCommentEndAndLiteralHTMLCodeIsPreserved() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appendingPathComponent("public.png"))
+        for prefix in ["<!--\n\n    draft\n    -->\n\n", "<code><!--</code> "] {
+            let plan = try PortablePackagePlanner.plan(source: prefix + "Public text ![visible](public.png)",
+                documentURL: root.appendingPathComponent("note.md"))
+            XCTAssertTrue(plan.html.contains("Public text"), prefix)
+            XCTAssertTrue(plan.html.contains("src=\"assets/public.png\""), prefix)
+            XCTAssertEqual(plan.htmlAssets.map(\.relativePath), ["assets/public.png"], prefix)
+            XCTAssertTrue(plan.markdown.hasSuffix("![visible](assets/public.png)"), prefix)
+        }
+    }
+
+    func testCommentedDefinitionDoesNotShadowVisibleReference() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appendingPathComponent("public.png"))
+        let source = "<!--\n\n[pic]: private.png\n\n-->\n\n[pic]: public.png\n\n![shown][pic]"
+        let plan = try PortablePackagePlanner.plan(source: source, documentURL: root.appendingPathComponent("note.md"))
+        XCTAssertEqual(plan.htmlAssets.map(\.relativePath), ["assets/public.png"])
+        XCTAssertTrue(plan.html.contains("src=\"assets/public.png\""))
+        XCTAssertEqual(plan.markdown, source.replacingOccurrences(of: "public.png", with: "assets/public.png"))
+    }
+
     func testMissingImageStopsBeforeWritingPackage() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }

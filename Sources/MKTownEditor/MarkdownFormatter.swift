@@ -2,30 +2,11 @@ import Foundation
 
 enum MarkdownInlineSyntax {
     static func codeSpanRanges(in text: String) -> [NSRange] {
-        codeAndCommentRanges(in: text, recognizesComments: false).code
-    }
-
-    /// 先に開いた方を優先する。コード中の <!-- とコメント中のバッククォートは文字として扱う。
-    static func codeAndCommentRanges(in text: String, recognizesComments: Bool = true)
-        -> (code: [NSRange], comments: [NSRange]) {
         let source = text as NSString
         var ranges: [NSRange] = []
-        var comments: [NSRange] = []
         var cursor = 0
         while cursor < source.length {
-            let unit = source.character(at: cursor)
-            if recognizesComments, unit == 60, cursor + 4 <= source.length,
-               cursor == 0 || source.character(at: cursor - 1) != 92,
-               source.substring(with: NSRange(location: cursor, length: 4)) == "<!--" {
-                let start = cursor
-                cursor += 4
-                let closing = source.range(of: "-->", options: .literal,
-                    range: NSRange(location: cursor, length: source.length - cursor))
-                cursor = closing.location == NSNotFound ? source.length : NSMaxRange(closing)
-                comments.append(NSRange(location: start, length: cursor - start))
-                continue
-            }
-            guard unit == 96 else {
+            guard source.character(at: cursor) == 96 else {
                 cursor += 1
                 continue
             }
@@ -61,7 +42,7 @@ enum MarkdownInlineSyntax {
                 cursor = closing
             }
         }
-        return (ranges, comments)
+        return ranges
     }
 
     /// 位置順に並んだ重ならない範囲（`codeSpanRanges` の結果など）と交差するかを二分探索で判定する。

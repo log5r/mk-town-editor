@@ -16,26 +16,60 @@ enum MarkdownSafeHTML {
     /// Markdown のリンク書き換えに使う原文の UTF-16 位置と改行は変えない。
     static func resourceText(in source: String, analysis: MarkdownAnalysis)
         -> (text: String, references: [String: MarkdownReference], comments: [NSRange]) {
-        let blocks = analysis.blocks.filter { $0.kind == .codeBlock }.map(\.sourceRange)
-        let prose = MarkdownAnalysis.maskedRegions(in: source, ranges: blocks)
-        let (code, comments) = MarkdownInlineSyntax.codeAndCommentRanges(in: prose)
-        let text = MarkdownAnalysis.maskedRegions(in: prose, ranges: code + comments)
-        guard !comments.isEmpty else { return (text, analysis.references, []) }
-        let references = analysis.references.filter { _, reference in
-            !MarkdownInlineSyntax.intersects(reference.sourceRange, sortedRanges: comments)
+        var comments: [NSRange] = []
+        if source.contains("<!--") {
+            _ = convert(source, analysis: analysis) { comments.append($0) }
         }
-        return (text, references, comments)
+        // コメント内に同じラベルの定義やコードフェンスが先に現れる場合も、
+        // コメントを除いた本文で最初の定義と実際のコードブロックを求める。
+        let visible = MarkdownAnalysis.maskedRegions(in: source, ranges: comments)
+        let parsed = comments.isEmpty ? analysis : MarkdownAnalysis(visible, dialect: analysis.dialect)
+        let blocks = parsed.blocks.filter { $0.kind == .codeBlock }.map(\.sourceRange)
+        let prose = MarkdownAnalysis.maskedRegions(in: visible, ranges: blocks)
+        let code = MarkdownInlineSyntax.codeSpanRanges(in: prose)
+        return (MarkdownAnalysis.maskedRegions(in: prose, ranges: code), parsed.references, comments)
     }
 
     static func previewMarkdown(_ source: String) -> String {
+        convert(source)
+    }
+
+    private static func convert(_ source: String, analysis: MarkdownAnalysis? = nil,
+                                onComment: ((NSRange) -> Void)? = nil) -> String {
         guard source.contains("<") else { return source }
         let characters = Array(source)
+        // 全文からコメントを集める場合だけ、文字単位の走査位置を原文の UTF-16 位置に対応させる。
+        var offsets: [Int] = []
+        if analysis != nil || onComment != nil {
+            offsets.reserveCapacity(characters.count + 1)
+            var offset = 0
+            for character in characters {
+                offsets.append(offset)
+                offset += character.utf16.count
+            }
+            offsets.append(offset)
+        }
+        var blocks = (analysis?.blocks ?? [])[...]
         var output = ""
         var index = 0
         var codeRun = 0
         var openTags: [(name: String, suffix: String)] = []
 
         while index < characters.count {
+            // 描画と同じくインラインコードはブロックごとに扱う。コメントの中で
+            // 始まったブロックは読み飛ばさず、原文の閉じ記号を優先する。
+            if let block = blocks.first, block.sourceRange.location <= offsets[index] {
+                blocks.removeFirst()
+                if block.sourceRange.location == offsets[index] {
+                    codeRun = 0
+                    openTags.removeAll(keepingCapacity: true)
+                    if block.kind == .codeBlock {
+                        let end = NSMaxRange(block.sourceRange)
+                        while index < characters.count && offsets[index] < end { index += 1 }
+                    }
+                }
+                continue
+            }
             if characters[index] == "`", openTags.last?.name != "code" {
                 let start = index
                 while index < characters.count && characters[index] == "`" { index += 1 }
@@ -58,9 +92,11 @@ enum MarkdownSafeHTML {
                 continue
             }
             if has("<!--", at: index, in: characters) {
+                let start = index
                 index += 4
                 while index < characters.count && !has("-->", at: index, in: characters) { index += 1 }
                 if index < characters.count { index += 3 }
+                onComment?(NSRange(location: offsets[start], length: offsets[index] - offsets[start]))
                 continue
             }
             guard let tag = parseTag(at: index, in: characters) else {

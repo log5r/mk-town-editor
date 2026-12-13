@@ -206,6 +206,8 @@ final class LocalImagePreviewTests: XCTestCase {
             func record(_ url: URL) { urls.append(url) }
         }
         let markdown = """
+        前の段落に閉じていない ` がある
+
         本文 <!-- ![写真](https://example.invalid/private.jpg)
         ![草稿][hidden] ![重複][shown] --> ![公開][shown]
 
@@ -241,6 +243,23 @@ final class LocalImagePreviewTests: XCTestCase {
             let requested = await requests.urls
             XCTAssertEqual(requested, [visible])
         }
+    }
+
+    func testRemoteReferencesAfterCommentsAndLiteralCodeUseVisibleDefinition() {
+        let source = """
+        <!--
+
+        [pic]: https://example.invalid/private.png
+
+            draft
+            -->
+
+        [pic]: https://example.invalid/public.png
+
+        <code class="example"><!--</code> ![shown][pic]
+        """
+        XCTAssertEqual(DocumentSnapshot(source: source).remoteImageURLs,
+                       [URL(string: "https://example.invalid/public.png")!])
     }
 
     func testRemoteImageReferencesReuseProvidedAnalysisAndSnapshot() {
