@@ -6,8 +6,9 @@ struct CollaborationSheet: View {
     @ObservedObject var session: CollaborationSession
     @ObservedObject var editorModel: MarkdownEditorModel
     @Binding var source: String
-    let documentTitle: String
     @AppStorage("collaborationDisplayName") private var displayName = "Writer"
+    @State private var sessionName = ""
+    @State private var nextRoomID = UUID()
     @State private var joinCode = ""
     @State private var pendingRoom: NearbyRoom?
     @State private var commentText = ""
@@ -21,17 +22,38 @@ struct CollaborationSheet: View {
                 Button("閉じる") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if !session.isActive {
-                TextField("表示名", text: $displayName)
-                    .frame(width: 260)
+                let advertisement = CollaborationAdvertisement(roomID: nextRoomID, displayName: displayName,
+                                                               sessionName: sessionName)
+                Grid(alignment: .leading) {
+                    GridRow {
+                        Text("表示名")
+                        TextField("表示名", text: $displayName).labelsHidden()
+                    }
+                    GridRow {
+                        Text("セッション名（任意）")
+                        TextField("セッション名（任意）", text: $sessionName, prompt: Text("共同編集セッション"))
+                            .labelsHidden()
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("開始すると、参加コードを知らない人も近くの端末で次のセッション名と表示名を確認できます。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("\(advertisement.title) — \(advertisement.peerName)")
+                }
+                .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("この文書の共同編集を開始") {
-                        session.host(text: source, title: documentTitle, displayName: displayName)
+                        session.host(text: source, advertisement: advertisement)
+                        if session.isHost {
+                            nextRoomID = UUID()
+                            sessionName = ""
+                        }
                     }
                     Button("近くのセッションを探す") {
                         session.browse(displayName: displayName)
                     }
                 }
-                Text("同じネットワークの参加者が表示されます。参加にはホストが示す6桁のコードが必要です。")
+                Text("参加するには、ホストから教えてもらった6桁のコードを入力してください。")
                     .font(.caption).foregroundStyle(.secondary)
                 TextField("参加コード", text: $joinCode).frame(width: 140)
                 List(session.nearbyRooms) { room in

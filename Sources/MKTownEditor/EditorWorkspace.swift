@@ -938,8 +938,7 @@ struct EditorWorkspace: View {
         .sheet(isPresented: $showingCollaboration) {
             if !isReadOnly {
                 CollaborationSheet(session: collaboration, editorModel: editorModel,
-                                   source: editableDocument.text,
-                                   documentTitle: fileURL?.lastPathComponent ?? String(localized: "無題"))
+                                   source: editableDocument.text)
             }
         }
         .sheet(isPresented: $showingAISuggestion) {

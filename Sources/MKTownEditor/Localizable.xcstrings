@@ -7722,12 +7722,52 @@
         }
       }
     },
-    "同じネットワークの参加者が表示されます。参加にはホストが示す6桁のコードが必要です。" : {
+    "セッション名（任意）" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Participants on the same network are shown. To join, enter the six-digit code provided by the host."
+            "value" : "Session name (optional)"
+          }
+        }
+      }
+    },
+    "共同編集セッション" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collaboration Session"
+          }
+        }
+      }
+    },
+    "開始すると、参加コードを知らない人も近くの端末で次のセッション名と表示名を確認できます。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When you start, anyone nearby can see the following session name and display name, even without the join code."
+          }
+        }
+      }
+    },
+    "%@ — %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ — %@"
+          }
+        }
+      }
+    },
+    "参加するには、ホストから教えてもらった6桁のコードを入力してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To join, enter the six-digit code from the host."
           }
         }
       }
