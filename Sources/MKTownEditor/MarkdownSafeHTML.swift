@@ -15,16 +15,30 @@ enum MarkdownSafeHTML {
     /// 画像の先読みと持ち出し用の添付収集で、同じ範囲を除外する。
     /// Markdown のリンク書き換えに使う原文の UTF-16 位置と改行は変えない。
     static func resourceText(in source: String, analysis: MarkdownAnalysis)
-        -> (text: String, references: [String: MarkdownReference], comments: [NSRange]) {
+        -> (text: String, references: [String: MarkdownReference], htmlSource: String) {
         let comments = source.contains("<!--") ? convert(source, analysis: analysis).comments : []
         // コメント内に同じラベルの定義やコードフェンスが先に現れる場合も、
         // コメントを除いた本文で最初の定義と実際のコードブロックを求める。
-        let visible = MarkdownAnalysis.maskedRegions(in: source, ranges: comments)
-        let parsed = comments.isEmpty ? analysis : MarkdownAnalysis(visible, dialect: analysis.dialect)
-        let blocks = parsed.blocks.filter { $0.kind == .codeBlock }.map(\.sourceRange)
-        let prose = MarkdownAnalysis.maskedRegions(in: visible, ranges: blocks)
+        let htmlSource = emptyComments(in: source, ranges: comments)
+        let parsed = comments.isEmpty ? analysis : MarkdownAnalysis(htmlSource, dialect: analysis.dialect)
+        var excluded = parsed.blocks.filter { $0.kind == .codeBlock }.map(\.sourceRange)
+        if let frontMatter = parsed.frontMatter { excluded.append(frontMatter.sourceRange) }
+        let prose = MarkdownAnalysis.maskedRegions(in: source, ranges: excluded + comments)
         let code = MarkdownInlineSyntax.codeSpanRanges(in: prose)
-        return (MarkdownAnalysis.maskedRegions(in: prose, ranges: code), parsed.references, comments)
+        return (MarkdownAnalysis.maskedRegions(in: prose, ranges: code), parsed.references, htmlSource)
+    }
+
+    /// 段落をまたぐコメントを描画前に空にする。行頭を空白にするとインデントコードに
+    /// 変わるので、区切りを残して内側だけを改行も含めて同じ UTF-16 長の空白にする。
+    private static func emptyComments(in source: String, ranges: [NSRange]) -> String {
+        guard !ranges.isEmpty else { return source }
+        let result = NSMutableString(string: source)
+        for range in ranges.reversed() {
+            let closing = range.length >= 7 ? "-->" : ""
+            let spaces = String(repeating: " ", count: range.length - 4 - closing.utf16.count)
+            result.replaceCharacters(in: range, with: "<!--" + spaces + closing)
+        }
+        return result as String
     }
 
     static func previewMarkdown(_ source: String) -> String {
@@ -50,6 +64,10 @@ enum MarkdownSafeHTML {
         var blocks = (analysis?.blocks ?? [])[...]
         var output = ""
         var index = 0
+        if let metadata = analysis?.frontMatter {
+            let end = NSMaxRange(metadata.sourceRange)
+            while index < characters.count && offsets[index] < end { index += 1 }
+        }
         var codeRun = 0
         var openTags: [(name: String, suffix: String)] = []
 
@@ -101,7 +119,7 @@ enum MarkdownSafeHTML {
                     // 次のコメントを探す前に残りのブロック境界を更新する。
                     let covered = blocks.prefix { $0.sourceRange.location < end }
                     if covered.contains(where: { $0.kind == .codeBlock && NSMaxRange($0.sourceRange) > end }) {
-                        let masked = MarkdownAnalysis.maskedRegions(in: source, ranges: comments)
+                        let masked = emptyComments(in: source, ranges: comments)
                         let updated = MarkdownAnalysis(masked, dialect: analysis.dialect)
                         blocks = updated.blocks.drop { $0.sourceRange.location < end }
                     }

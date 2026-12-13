@@ -244,7 +244,8 @@ final class PortablePackageExporterTests: XCTestCase {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         try Data([1]).write(to: root.appendingPathComponent("public.png"))
-        for prefix in ["<!--\n\n    draft\n    -->\n\n", "<code><!--</code> "] {
+        for prefix in ["<!--\n\n    draft\n    -->\n\n", "<code><!--</code> ",
+                       "<!-- note --> ", "---\ntitle: \"<!--\"\n---\n\n"] {
             let plan = try PortablePackagePlanner.plan(source: prefix + "Public text ![visible](public.png)",
                 documentURL: root.appendingPathComponent("note.md"))
             XCTAssertTrue(plan.html.contains("Public text"), prefix)

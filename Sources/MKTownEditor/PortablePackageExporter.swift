@@ -192,12 +192,7 @@ enum PortablePackagePlanner {
         for edit in changes.values.sorted(by: { $0.range.location > $1.range.location }) {
             rewritten.replaceCharacters(in: edit.range, with: edit.replacement)
         }
-        // HTML は段落ごとに描画するため、段落をまたぐコメントも先に空にする。
-        let htmlSource = NSMutableString(string: source)
-        for range in resources.comments.reversed() {
-            htmlSource.replaceCharacters(in: range, with: "<!---->")
-        }
-        return PreparedPackage(markdown: rewritten as String, htmlSource: htmlSource as String, assets: assets,
+        return PreparedPackage(markdown: rewritten as String, htmlSource: resources.htmlSource, assets: assets,
             htmlPaths: destinations.mapValues { MarkdownHTMLExporter.hrefPath($0.split(separator: "/").map(String.init)) })
     }
 }
