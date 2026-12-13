@@ -15,7 +15,8 @@ final class PortablePackageExporterTests: XCTestCase {
             let gate = AssetCopyGate()
             defer { gate.release.signal() }
             let plan = PortablePackagePlan(markdown: "body", html: "<p>body</p>",
-                assets: [PortablePackageAsset(sourceURL: source, relativePath: "assets/large.bin")])
+                assets: [PortablePackageAsset(sourceURL: source, relativePath: "assets/large.bin")],
+                htmlAssets: [])
             let task = Task {
                 try await DocumentWork.commit {
                     try PortablePackageExporter.export(plan, to: root, name: "book", format: .markdown, zip: zip,
@@ -88,7 +89,7 @@ final class PortablePackageExporterTests: XCTestCase {
                 ChildProcessFixture.publishPID(to: started) + "\nexec /bin/sleep 30\n"
             try script.write(to: executable, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
-            let plan = PortablePackagePlan(markdown: "body", html: "<p>body</p>", assets: [])
+            let plan = PortablePackagePlan(markdown: "body", html: "<p>body</p>", assets: [], htmlAssets: [])
             let task = Task {
                 try await DocumentWork.commit {
                     try PortablePackageExporter.export(plan, to: root, name: "book", format: .markdown,
@@ -118,7 +119,7 @@ final class PortablePackageExporterTests: XCTestCase {
         let executable = root.appendingPathComponent("failed-archive")
         try "#!/bin/sh\nprintf 'archive fixture failed' >&2\nexit 23\n".write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
-        let plan = PortablePackagePlan(markdown: "body", html: "<p>body</p>", assets: [])
+        let plan = PortablePackagePlan(markdown: "body", html: "<p>body</p>", assets: [], htmlAssets: [])
         XCTAssertThrowsError(try PortablePackageExporter.export(plan, to: root, name: "book", format: .markdown,
             zip: true, archiveExecutable: executable)) { error in
                 XCTAssertEqual(error as? PortablePackageError, .archiveFailed("archive fixture failed"))
@@ -177,6 +178,113 @@ final class PortablePackageExporterTests: XCTestCase {
             format: .html, zip: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: archive.path))
         XCTAssertGreaterThan(try archive.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0, 0)
+    }
+
+    func testHTMLFolderAndZipOnlyContainRenderedAttachments() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["draft.pdf", "photo.png", "guide.pdf", "unused.pdf"] {
+            try Data(name.utf8).write(to: root.appendingPathComponent(name))
+        }
+        let source = """
+        本文 <!-- 📝 [草稿](draft.pdf) ![写真][pic]
+        [資料](guide.pdf) --> [資料](guide.pdf#page=2) [再掲][guide]
+
+        [pic]: photo.png
+        [guide]: guide.pdf
+
+        <script>[非表示](unused.pdf)</script>
+
+        <!--
+
+        [別の段落](draft.pdf) ![非表示](https://example.invalid/hidden.png)
+
+        -->
+        """
+        let document = root.appendingPathComponent("README.md")
+        let folderPlan = try PortablePackagePlanner.plan(source: source, documentURL: document)
+        let folder = try PortablePackageExporter.export(folderPlan, to: root, name: "book",
+                                                        format: .html, zip: false)
+        let zipPlan = try await PortablePackagePlanner.planAsync(source: source, documentURL: document)
+        let archive = try PortablePackageExporter.export(zipPlan, to: root, name: "book",
+                                                         format: .html, zip: true)
+        let unpacked = root.appendingPathComponent("unpacked")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", archive.path, unpacked.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        for directory in [folder, unpacked] {
+            let assets = directory.appendingPathComponent("assets")
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: assets.path), ["guide.pdf"])
+            XCTAssertEqual(try Data(contentsOf: assets.appendingPathComponent("guide.pdf")), Data("guide.pdf".utf8))
+            let html = try String(contentsOf: directory.appendingPathComponent("index.html"), encoding: .utf8)
+            XCTAssertTrue(html.contains("href=\"assets/guide.pdf#page=2\""))
+            XCTAssertTrue(html.contains("href=\"assets/guide.pdf\""))
+            XCTAssertFalse(html.contains("draft.pdf"))
+            XCTAssertFalse(html.contains("photo.png"))
+            XCTAssertFalse(html.contains("hidden.png"))
+        }
+    }
+
+    func testCommentedImagesDoNotBlockPackagingOrShiftMarkdownEdits() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appendingPathComponent("photo.png"))
+        let prefix = "`<!--` <!-- 📝 ![外部](https://example.invalid/a.jpg) ![欠落](lost.png) --> "
+        let source = prefix + "![表示](photo.png) <!-- ![未完](missing.png)"
+        let plan = try PortablePackagePlanner.plan(source: source, documentURL: root.appendingPathComponent("note.md"))
+        XCTAssertEqual(plan.assets.map(\.relativePath), ["assets/photo.png"])
+        XCTAssertEqual(plan.markdown, prefix + "![表示](assets/photo.png) <!-- ![未完](missing.png)")
+        XCTAssertTrue(plan.html.contains("src=\"assets/photo.png\""))
+    }
+
+    func testVisibleContentAfterIndentedCommentEndAndLiteralMarkersIsPreserved() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appendingPathComponent("public.png"))
+        for prefix in ["<!--\n\n    draft\n    -->\n\n", "<code><!--</code> ",
+                       "<!-- note --> ", "---\ntitle: \"<!--\"\n---\n\n", "$$\n\\text{<!--}\n$$\n\n"] {
+            let plan = try PortablePackagePlanner.plan(source: prefix + "Public text ![visible](public.png)",
+                documentURL: root.appendingPathComponent("note.md"))
+            XCTAssertTrue(plan.html.contains("Public text"), prefix)
+            XCTAssertTrue(plan.html.contains("src=\"assets/public.png\""), prefix)
+            XCTAssertEqual(plan.htmlAssets.map(\.relativePath), ["assets/public.png"], prefix)
+            XCTAssertTrue(plan.markdown.hasSuffix("![visible](assets/public.png)"), prefix)
+        }
+    }
+
+    func testFenceInsideCommentDoesNotHideFollowingLiteralCode() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = """
+        <!--
+        ```
+        -->
+
+        ~~~
+        <!-- literal code comment -->
+        ~~~
+
+        <!-- ![hidden](missing.png) -->
+        """
+        let plan = try PortablePackagePlanner.plan(source: source, documentURL: root.appendingPathComponent("note.md"))
+        XCTAssertTrue(plan.html.contains("literal code comment"))
+        XCTAssertFalse(plan.html.contains("missing.png"))
+        XCTAssertEqual(plan.markdown, source)
+        XCTAssertTrue(plan.assets.isEmpty)
+    }
+
+    func testCommentedDefinitionDoesNotShadowVisibleReference() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appendingPathComponent("public.png"))
+        let source = "<!--\n\n[pic]: private.png\n\n-->\n\n[pic]: public.png\n\n![shown][pic]"
+        let plan = try PortablePackagePlanner.plan(source: source, documentURL: root.appendingPathComponent("note.md"))
+        XCTAssertEqual(plan.htmlAssets.map(\.relativePath), ["assets/public.png"])
+        XCTAssertTrue(plan.html.contains("src=\"assets/public.png\""))
+        XCTAssertEqual(plan.markdown, source.replacingOccurrences(of: "public.png", with: "assets/public.png"))
     }
 
     func testMissingImageStopsBeforeWritingPackage() throws {

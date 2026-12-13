@@ -200,6 +200,78 @@ final class LocalImagePreviewTests: XCTestCase {
             [URL(string: "https://example.com/a.png")!])
     }
 
+    func testOnlyVisibleRemoteImagesAreRequestedWithAndWithoutSnapshot() async throws {
+        actor Requests {
+            var urls: [URL] = []
+            func record(_ url: URL) { urls.append(url) }
+        }
+        let markdown = """
+        前の段落に閉じていない ` がある
+
+        本文 <!-- ![写真](https://example.invalid/private.jpg)
+        ![草稿][hidden] ![重複][shown] --> ![公開][shown]
+
+        [hidden]: https://example.invalid/draft.png
+        [shown]: https://example.invalid/public.png
+
+        <!--
+
+        ![別の段落](https://example.invalid/paragraph.png)
+
+        -->
+        <!-- ` --> <!-- ` ![非表示](https://example.invalid/backtick.png) -->
+
+        ![定義が非表示][secret]
+
+        <!--
+
+        [secret]: https://example.invalid/definition.png
+
+        -->
+        <!-- ![未完](https://example.invalid/open.png)
+        """
+        let visible = try XCTUnwrap(URL(string: "https://example.invalid/public.png"))
+        for urls in [DocumentSnapshot(source: markdown).remoteImageURLs,
+                     RemoteImageStore.referencedURLs(in: markdown)] {
+            let requests = Requests()
+            let store = RemoteImageStore { [png] url in
+                await requests.record(url)
+                return png
+            }
+            store.setEnabled(true)
+            for url in urls { await store.load(url) }
+            let requested = await requests.urls
+            XCTAssertEqual(requested, [visible])
+        }
+    }
+
+    func testRemoteReferencesAfterCommentsAndLiteralCodeUseVisibleDefinition() {
+        let source = """
+        <!--
+
+        [pic]: https://example.invalid/private.png
+
+            draft
+            -->
+
+        [pic]: https://example.invalid/public.png
+
+        <code class="example"><!--</code> ![shown][pic]
+        """
+        XCTAssertEqual(DocumentSnapshot(source: source).remoteImageURLs,
+                       [URL(string: "https://example.invalid/public.png")!])
+    }
+
+    func testImagesAfterLeadingCommentAndLiteralMarkersAreVisible() {
+        let url = URL(string: "https://example.invalid/public.png")!
+        for prefix in ["<!-- note --> ", "---\ntitle: \"<!--\"\n---\n\n",
+                       "$$\n\\text{<!--}\n$$\n\n", "!audio[<!--](voice.m4a)\n\n"] {
+            let source = prefix + "![shown](\(url.absoluteString))"
+            XCTAssertEqual(DocumentSnapshot(source: source).remoteImageURLs, [url], prefix)
+            XCTAssertEqual(RemoteImageStore.referencedURLs(in: source), [url], prefix)
+        }
+    }
+
     func testRemoteImageReferencesReuseProvidedAnalysisAndSnapshot() {
         let markdown = "![shown][pic]\n\n[pic]: https://example.com/a.png\n\n![inline](https://example.com/b.png)"
         let expected: Set<URL> = [URL(string: "https://example.com/a.png")!,

@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import os
 import SwiftUI
 
 enum PortablePackageFormat: String, CaseIterable, Identifiable, Sendable {
@@ -45,6 +46,7 @@ struct PortablePackagePlan: Sendable {
     let markdown: String
     let html: String
     let assets: [PortablePackageAsset]
+    let htmlAssets: [PortablePackageAsset]
 }
 
 enum PortablePackagePlanner {
@@ -57,9 +59,9 @@ enum PortablePackagePlanner {
     static func plan(source: String, documentURL: URL,
                      dialect: MarkdownDialect = .extended) throws -> PortablePackagePlan {
         let prepared = try prepare(source: source, documentURL: documentURL, dialect: dialect)
-        let html = MarkdownHTMLExporter.render(source, documentURL: documentURL, dialect: dialect,
-                                               images: .relative(pathMap: prepared.htmlPaths))
-        return PortablePackagePlan(markdown: prepared.markdown, html: html, assets: prepared.assets)
+        let html = MarkdownHTMLExporter.render(prepared.htmlSource, documentURL: documentURL, dialect: dialect,
+                                               images: prepared.images)
+        return prepared.plan(html: html)
     }
 
     @MainActor
@@ -68,17 +70,34 @@ enum PortablePackagePlanner {
         let prepared = try await DocumentWork.perform {
             try prepare(source: source, documentURL: documentURL, dialect: dialect)
         }
-        let html = try await MarkdownHTMLExporter.renderAsync(source, documentURL: documentURL, dialect: dialect,
-                                                              images: .relative(pathMap: prepared.htmlPaths))
-        return PortablePackagePlan(markdown: prepared.markdown, html: html, assets: prepared.assets)
+        let html = try await MarkdownHTMLExporter.renderAsync(prepared.htmlSource, documentURL: documentURL, dialect: dialect,
+                                                              images: prepared.images)
+        return prepared.plan(html: html)
     }
 
     private struct PreparedPackage: Sendable {
         let markdown: String
+        let htmlSource: String
         let assets: [PortablePackageAsset]
         /// Resolved source file -> percent-encoded `assets/...` path. The HTML references
         /// these copies instead of embedding images, so each file is stored only once.
         let htmlPaths: [URL: String]
+        private let renderedURLs = OSAllocatedUnfairLock(initialState: Set<URL>())
+
+        // 原文に参照があっても、HTML の描画で実際に使うファイルだけを配布する。
+        var images: MarkdownHTMLExporter.ImageSource {
+            .resolver { url in
+                guard let path = htmlPaths[url] else { return nil }
+                renderedURLs.withLock { _ = $0.insert(url) }
+                return path
+            }
+        }
+
+        func plan(html: String) -> PortablePackagePlan {
+            let used = renderedURLs.withLock { $0 }
+            return PortablePackagePlan(markdown: markdown, html: html, assets: assets,
+                                       htmlAssets: assets.filter { used.contains($0.sourceURL) })
+        }
     }
 
     private static func prepare(source: String, documentURL: URL,
@@ -86,18 +105,8 @@ enum PortablePackagePlanner {
         let context = DocumentContext(fileURL: documentURL, markdownDialect: dialect)
         guard context.directoryURL != nil else { throw PortablePackageError.unsavedDocument }
         let analysis = MarkdownAnalysis(source, dialect: dialect)
-        let masked = NSMutableString(string: source)
-        for block in analysis.blocks.filter({ $0.kind == .codeBlock })
-            .sorted(by: { $0.sourceRange.location > $1.sourceRange.location }) {
-            masked.replaceCharacters(in: block.sourceRange,
-                with: String(repeating: " ", count: block.sourceRange.length))
-        }
-        for range in MarkdownInlineSyntax.codeSpanRanges(in: masked as String)
-            .sorted(by: { $0.location > $1.location }) {
-            masked.replaceCharacters(in: range,
-                with: String(repeating: " ", count: range.length))
-        }
-        let visible = masked as String
+        let resources = MarkdownSafeHTML.resourceText(in: source, analysis: analysis)
+        let visible = resources.text
         var changes: [Int: (range: NSRange, replacement: String)] = [:]
         var destinations: [URL: String] = [:]
         var names = Set<String>()
@@ -163,7 +172,7 @@ enum PortablePackagePlanner {
             let explicit = match.range(at: 3)
             let key = explicit.location == NSNotFound || explicit.length == 0
                 ? label : original.substring(with: explicit)
-            guard let reference = analysis.references[MarkdownAnalysis.normalizedReferenceLabel(key)]
+            guard let reference = resources.references[MarkdownAnalysis.normalizedReferenceLabel(key)]
             else { continue }
             guard shouldPackage(reference.destination, image: isImage),
                   let relative = try packagedPath(for: reference.destination, image: isImage)
@@ -183,7 +192,7 @@ enum PortablePackagePlanner {
         for edit in changes.values.sorted(by: { $0.range.location > $1.range.location }) {
             rewritten.replaceCharacters(in: edit.range, with: edit.replacement)
         }
-        return PreparedPackage(markdown: rewritten as String, assets: assets,
+        return PreparedPackage(markdown: rewritten as String, htmlSource: resources.htmlSource, assets: assets,
             htmlPaths: destinations.mapValues { MarkdownHTMLExporter.hrefPath($0.split(separator: "/").map(String.init)) })
     }
 }
@@ -211,7 +220,8 @@ enum PortablePackageExporter {
         let resources = staging.appendingPathComponent("assets", isDirectory: true)
         try manager.createDirectory(at: resources, withIntermediateDirectories: false)
         var totalSize = 0
-        for asset in plan.assets {
+        let assets = format == .html ? plan.htmlAssets : plan.assets
+        for asset in assets {
             if Task<Never, Never>.isCancelled { throw PortablePackageError.cancelled }
             let values = try asset.sourceURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
             guard values.isRegularFile == true else {

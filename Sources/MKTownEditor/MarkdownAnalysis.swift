@@ -271,7 +271,8 @@ struct MarkdownAnalysis: Sendable {
         }
     }
 
-    private static func maskedRegions(in source: String, ranges: [NSRange]) -> String {
+    static func maskedRegions(in source: String, ranges: [NSRange]) -> String {
+        guard !ranges.isEmpty else { return source }
         var units = Array(source.utf16)
         for range in ranges {
             for index in range.location..<NSMaxRange(range) where units[index] != 10 && units[index] != 13 {
