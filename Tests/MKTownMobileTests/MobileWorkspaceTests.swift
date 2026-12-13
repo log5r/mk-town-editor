@@ -632,6 +632,7 @@ final class MobileWorkspaceTests: XCTestCase {
         @Published var showsEditor = true
         @Published var dynamicTypeSize = DynamicTypeSize.large
         @Published var font = MobileEditorFont.default
+        var conflictCount = 0
         let selection = MobileTextSelection()
     }
 
@@ -641,7 +642,8 @@ final class MobileWorkspaceTests: XCTestCase {
             VStack {
                 if model.showsEditor {
                     MobileMarkdownTextView(text: $model.text, selection: model.selection,
-                        isFocused: $model.focused, isFindNavigatorPresented: $model.findShown, font: model.font)
+                        isFocused: $model.focused, isFindNavigatorPresented: $model.findShown, font: model.font,
+                        onConflict: { model.conflictCount += 1 })
                 } else {
                     Text(model.text)
                 }
@@ -758,37 +760,135 @@ final class MobileWorkspaceTests: XCTestCase {
                        "The caret stays after the committed text")
     }
 
+    func testChangesOnBothSidesOfCompositionSurviveCommit() async throws {
+        let model = EditorBox()
+        model.text = "ABC"
+        let (window, host) = try await showEditor(model)
+        defer { window.isHidden = true }
+        let editor = try XCTUnwrap(textViews(in: host.view).first)
+        try await beginComposition("に", in: editor, at: 2)
+        model.text = "XABCY"
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNotNil(editor.markedTextRange)
+        editor.unmarkText()
+        for _ in 0..<50 where model.text != "XABにCY" { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.text, "XABにCY")
+        XCTAssertEqual(editor.text, model.text)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 4, length: 0))
+        XCTAssertEqual(model.selection.range, editor.selectedRange)
+        XCTAssertEqual(model.conflictCount, 0)
+    }
+
+    func testConcurrentInsertionsPreserveBothVersionsAndReportConflictOnce() async throws {
+        let model = EditorBox()
+        model.text = "前\nABC\n後"
+        let (window, host) = try await showEditor(model)
+        defer { window.isHidden = true }
+        let editor = try XCTUnwrap(textViews(in: host.view).first)
+        try await beginComposition("に", in: editor, at: 4)
+        model.text = "前\nAB外C\n後"
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.conflictCount, 0)
+        editor.unmarkText()
+        for _ in 0..<50 where model.conflictCount == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        let expected = "前\n<<<<<<< LOCAL\nABにC\n=======\nAB外C\n>>>>>>> EXTERNAL\n後"
+        XCTAssertEqual(model.text, expected)
+        XCTAssertEqual(editor.text, expected)
+        editor.selectedRange = NSRange(location: 0, length: 0)
+        XCTAssertEqual(model.text, expected)
+        XCTAssertEqual(model.conflictCount, 1)
+    }
+
+    func testWorkspacePresentsConflictAndSavesBothVersions() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let model = DocumentBox()
+        model.document.text = "ABCD"
+        let host = UIHostingController(rootView: Container(model: model))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(200))
+        let editor = try XCTUnwrap(textViews(in: host.view).first)
+        try await beginComposition("に", in: editor, at: 2)
+        model.document.text = "AD"
+        try await Task.sleep(for: .milliseconds(200))
+        editor.unmarkText()
+        for _ in 0..<100 where host.presentedViewController == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let alert = try XCTUnwrap(host.presentedViewController as? UIAlertController)
+        XCTAssertEqual(alert.title, String(localized: "入力内容と外部の変更が競合しました"))
+        let saved = try MarkdownDocument(data: model.document.encodedData())
+        XCTAssertEqual(saved.text, "<<<<<<< LOCAL\nABにCD\n=======\nAD\n>>>>>>> EXTERNAL")
+        host.dismiss(animated: false)
+    }
+
     func testCancelledCompositionAppliesTheOutsideChange() async throws {
         let model = EditorBox()
-        model.text = "本文"
+        model.text = "本文です"
         let (window, host) = try await showEditor(model)
         defer { window.isHidden = true }
         let editor = try XCTUnwrap(textViews(in: host.view).first)
         try await beginComposition("にほ", in: editor, at: 2)
-        model.text = "外部の本文"
+        model.text = "📝本文です。"
         try await Task.sleep(for: .milliseconds(200))
         // Deleting the whole composition leaves the editor's own text unchanged.
         editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
         editor.unmarkText()
-        for _ in 0..<50 where editor.text != "外部の本文" { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(editor.text, "外部の本文")
-        XCTAssertEqual(model.text, "外部の本文")
+        for _ in 0..<50 where editor.text != "📝本文です。" { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(editor.text, "📝本文です。")
+        XCTAssertEqual(model.text, "📝本文です。")
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 4, length: 0))
+        XCTAssertEqual(model.conflictCount, 0)
     }
 
     func testMergingTypedTextWithAnOutsideChange() {
         func merge(_ base: String, typed: String, outside: String) -> String? {
-            MobileMarkdownTextView.merging(typed: typed, outside: outside, base: base)?.text
+            MobileMarkdownTextView.merging(typed: typed, outside: outside, base: base,
+                selection: NSRange(location: 0, length: 0))?.text
         }
         XCTAssertEqual(merge("AB\nCD", typed: "AB\nCDにほ", outside: "X\nAB\nCD"), "X\nAB\nCDにほ")
         XCTAssertEqual(merge("AB\nCD", typed: "にほAB\nCD", outside: "AB\nCD\n追記"), "にほAB\nCD\n追記")
         XCTAssertEqual(merge("日本語🙂の文", typed: "日本語🙂のよい文", outside: "新・日本語🙂の文"), "新・日本語🙂のよい文")
         XCTAssertEqual(merge("ABCD", typed: "AD", outside: "ABCD!"), "AD!")
-        XCTAssertEqual(merge("", typed: "あ", outside: "外部"), "あ外部")
+        XCTAssertEqual(merge("ABC", typed: "ABにC", outside: "XABにCY"), "XABにCY")
+        XCTAssertEqual(merge("ABCD", typed: "ABにCD", outside: "🙂BCE"), "🙂BにCE")
+        XCTAssertEqual(merge("ABC", typed: "A🙂C", outside: "XABCY"), "XA🙂CY")
+        XCTAssertEqual(merge("A🙂C", typed: "A🙃C", outside: "XA🙂CY"), "XA🙃CY")
+        XCTAssertEqual(merge("前ABC後", typed: "前ABにC後", outside: "前XABCY後"), "前XABにCY後")
+        let normalized = merge("éBC", typed: "éBにC", outside: "e\u{301}BC!")
+        XCTAssertTrue(MarkdownTextFormat.identicalText(normalized, "e\u{301}BにC!"))
         // Both sides changed the same place: there is no safe automatic result.
+        XCTAssertNil(merge("", typed: "あ", outside: "外部"))
         XCTAssertNil(merge("ABCD", typed: "AXCD", outside: "AYCD"))
         XCTAssertNil(merge("ABCD", typed: "ABXCD", outside: "AD"))
-        let shifted = MobileMarkdownTextView.merging(typed: "ABにほ", outside: "追加AB", base: "AB")
-        XCTAssertEqual(shifted?.offsetAfterTypedText, 2, "Text inserted before the typed text moves the caret")
+    }
+
+    func testCompositionMapsBothSelectionEndpointsAcrossOutsideEdits() {
+        // Select BにCD. The emoji moves both endpoints, 追記 moves only the end, and ! moves neither.
+        let merged = MobileMarkdownTextView.merging(typed: "ABにCDE", outside: "📝ABC追記DE!",
+            base: "ABCDE", selection: NSRange(location: 1, length: 4))
+        XCTAssertEqual(merged?.text, "📝ABにC追記DE!")
+        XCTAssertEqual(merged?.selection, NSRange(location: 3, length: 6))
+        let repeated = MobileMarkdownTextView.merging(typed: "AAA", outside: "AXA", base: "AA",
+            selection: NSRange(location: 2, length: 0), markedStart: 1)
+        XCTAssertNil(repeated)
+    }
+
+    func testCompositionWithWidelySeparatedChangesAndLargeReplacement() {
+        let base = (0..<2_000).map { "行\($0)\n" }.joined()
+        let caret = NSRange(location: 3, length: 0)
+        let typed = "行0に\n" + base.dropFirst(3)
+        let merged = MobileMarkdownTextView.merging(typed: typed, outside: "前" + base + "後",
+            base: base, selection: caret)
+        XCTAssertEqual(merged?.text, "前" + typed + "後")
+        XCTAssertEqual(merged?.selection, NSRange(location: 4, length: 0))
+        let changed = MobileMarkdownTextView.merging(typed: typed, outside: "先" + base.dropFirst().dropLast() + "末",
+            base: base, selection: caret)
+        XCTAssertEqual(changed?.text, "先" + typed.dropFirst().dropLast() + "末")
+        let replaced = String(repeating: "外", count: 10_000)
+        XCTAssertNil(MobileMarkdownTextView.merging(typed: typed, outside: replaced, base: base, selection: caret))
     }
 
     func testEditorUsesMonospacedBodyFontThatFollowsDynamicType() async throws {

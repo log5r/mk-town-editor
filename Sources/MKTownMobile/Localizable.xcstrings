@@ -141,6 +141,16 @@
         }
       }
     },
+    "入力内容と外部の変更が競合しました" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your edits conflict with external changes"
+          }
+        }
+      }
+    },
     "完了" : {
       "localizations" : {
         "en" : {
@@ -173,6 +183,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Preserve line breaks in body text"
+          }
+        }
+      }
+    },
+    "本文に両方の内容を残しました。LOCAL（入力内容）とEXTERNAL（外部の変更）を確認し、不要な部分と競合記号を削除してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Both versions are in the document. Review LOCAL (your edits) and EXTERNAL (external changes), then remove the text you don’t need and the conflict markers."
           }
         }
       }

@@ -15,6 +15,7 @@ struct MobileEditorWorkspace: View {
     @State private var exportError: String?
     @State private var previewPosition: Int?
     @State private var editorFocused = false
+    @State private var showingEditConflict = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(document: Binding<MarkdownDocument>, preferences: UserDefaults = .standard) {
@@ -35,7 +36,8 @@ struct MobileEditorWorkspace: View {
                 if layout.showsEditor {
                     // Not TextEditor: it jumps while typing in long wrapped documents (issue #84).
                     MobileMarkdownTextView(text: $document.text, selection: selection, isFocused: $editorFocused,
-                        isFindNavigatorPresented: $editorState.showsFindNavigator, font: editorFont)
+                        isFindNavigatorPresented: $editorState.showsFindNavigator, font: editorFont,
+                        onConflict: { showingEditConflict = true })
                         .modifier(MobileFindNavigator(editorState: $editorState))
                 }
                 if layout.showsEditor && layout.showsPreview { Divider() }
@@ -97,6 +99,11 @@ struct MobileEditorWorkspace: View {
         .fileExporter(isPresented: $exporting, document: document,
                       contentType: MarkdownDocument.markdownType) { result in
             if case .failure(let error) = result { exportError = error.localizedDescription }
+        }
+        .alert("入力内容と外部の変更が競合しました", isPresented: $showingEditConflict) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("本文に両方の内容を残しました。LOCAL（入力内容）とEXTERNAL（外部の変更）を確認し、不要な部分と競合記号を削除してください。")
         }
         .alert("書き出しできませんでした", isPresented: Binding(
             get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
