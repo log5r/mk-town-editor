@@ -163,6 +163,19 @@ struct EditorFormattingToolbar<Content: View>: CustomizableToolbarContent {
     }
 }
 
+extension CollaborationSession {
+    func applyPendingText(to source: Binding<String>, editor: MarkdownEditorModel) {
+        applyPendingText { sharedText in
+            if editor.hasActiveEditor {
+                guard editor.applyCollaborativeText(sharedText, expectedSource: source.wrappedValue) else { return false }
+            } else if !MarkdownTextFormat.identicalText(source.wrappedValue, sharedText) {
+                source.wrappedValue = sharedText
+            }
+            return MarkdownTextFormat.identicalText(source.wrappedValue, sharedText)
+        }
+    }
+}
+
 struct EditorWorkspace: View {
     @Binding var document: MarkdownDocument
     @Binding var isReadOnly: Bool
@@ -295,7 +308,6 @@ struct EditorWorkspace: View {
     @State private var showingCollaboration = false
     @State private var showingAISuggestion = false
     @StateObject private var collaboration = CollaborationSession()
-    @State private var pendingCollaborativeText: String?
     @State private var cloudStatus: CloudFileStatus?
     @State private var showingFolderSettings = false
     @State private var showingPreviewSearch = false
@@ -1512,24 +1524,23 @@ struct EditorWorkspace: View {
             workspaceStore.refreshIfRootUnavailable()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSText.didChangeNotification)) { _ in
-            if let pendingCollaborativeText { applyCollaborativeText(pendingCollaborativeText) }
+            applyCollaborativeText()
         }
         .onReceive(NotificationCenter.default.publisher(for: EditorTextView.collaborativeReadinessNotification)) { notification in
             guard let textView = notification.object as? EditorTextView,
                   textView === editorModel.textView else { return }
-            if let pendingCollaborativeText { applyCollaborativeText(pendingCollaborativeText) }
+            applyCollaborativeText()
         }
         .onChange(of: workspaceStore.isDocumentLocked(fileURL)) { _, isLocked in
-            if !isLocked, let pendingCollaborativeText { applyCollaborativeText(pendingCollaborativeText) }
+            if !isLocked { applyCollaborativeText() }
         }
         .onChange(of: isReadOnly) { _, readOnly in
             guard readOnly else { return }
             collaboration.stop()
-            pendingCollaborativeText = nil
             showingCollaboration = false
         }
         .onChange(of: editorModel.hasActiveEditor) { _, _ in
-            if let pendingCollaborativeText { applyCollaborativeText(pendingCollaborativeText) }
+            applyCollaborativeText()
         }
         .onReceive(editorModel.viewportState.$viewport.map { _ in editorModel.scrollOrigin }
             .removeDuplicates().dropFirst()) { _ in schedulePositionSave() }
@@ -1589,7 +1600,12 @@ struct EditorWorkspace: View {
         .onChange(of: MarkdownSourceText(document.text)) { _, source in
             let newText = source.text
             if let fileURL { workspaceStore.openBufferDidChange(for: fileURL) }
-            collaboration.localChange(newText)
+            // A pending initial sync can replace the binding before this callback runs.
+            if collaboration.canSendChanges {
+                collaboration.localChange(document.text)
+            } else if collaboration.pendingTextID != nil {
+                applyCollaborativeText()
+            }
             previewUpdates.sourceChanged()
             analysisStore.update(source: newText,
                                  dialect: settingsStore.markdownDialect(for: fileURL))
@@ -1601,8 +1617,8 @@ struct EditorWorkspace: View {
             if showingTerminology { checkTerminology() }
         }
         .task(id: DocumentSaveWarnings.Input(document: document)) { await checkSaveWarnings() }
-        .onChange(of: MarkdownSourceText(collaboration.currentText)) { _, source in
-            applyCollaborativeText(source.text)
+        .onChange(of: collaboration.pendingTextID) { _, id in
+            if id != nil { applyCollaborativeText() }
         }
         .onChange(of: settingsStore.app.terminologyEntries) { _, _ in
             if showingTerminology { checkTerminology() }
@@ -2601,26 +2617,9 @@ struct EditorWorkspace: View {
         if cloudStatus != next { cloudStatus = next }
     }
 
-    private func applyCollaborativeText(_ sharedText: String) {
-        guard !isReadOnly, collaboration.isActive else { pendingCollaborativeText = nil; return }
-        guard !MarkdownTextFormat.identicalText(document.text, sharedText) else {
-            pendingCollaborativeText = nil
-            return
-        }
-        guard !workspaceStore.isDocumentLocked(fileURL) else {
-            pendingCollaborativeText = sharedText
-            return
-        }
-        if editorModel.hasActiveEditor {
-            guard editorModel.applyCollaborativeText(sharedText,
-                expectedSource: document.text) else {
-                pendingCollaborativeText = sharedText
-                return
-            }
-        } else {
-            document.text = sharedText
-        }
-        pendingCollaborativeText = nil
+    private func applyCollaborativeText() {
+        guard collaboration.pendingTextID != nil, canEditDocument else { return }
+        collaboration.applyPendingText(to: editableDocument.text, editor: editorModel)
     }
 
     private func saveSlidePDF(_ deck: MarkdownSlideDeck) {
