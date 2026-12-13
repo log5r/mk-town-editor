@@ -358,6 +358,103 @@ final class WorkspaceFileOperationsTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
     }
 
+    func testPostMoveValidationFailureRestoresOnlyUnchangedWrites() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("source.md")
+        let a = root.appendingPathComponent("a.md")
+        let b = root.appendingPathComponent("b.md")
+        try Data("source".utf8).write(to: source)
+        for url in [a, b] { try Data("[[source]]".utf8).write(to: url) }
+        let plan = try WorkspaceFileOperations.planMove(source: source,
+            destination: root.appendingPathComponent("moved.md"), root: root)
+        try plan.apply()
+        try Data("external".utf8).write(to: b, options: .atomic)
+        XCTAssertThrowsError(try plan.validateAppliedData())
+        XCTAssertThrowsError(try plan.rollback()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("b.md"))
+            XCTAssertFalse(error.localizedDescription.contains("a.md"))
+        }
+        XCTAssertEqual(try Data(contentsOf: source), Data("source".utf8))
+        XCTAssertEqual(try Data(contentsOf: a), Data("[[source]]".utf8))
+        XCTAssertEqual(try Data(contentsOf: b), Data("external".utf8))
+    }
+
+    func testCancelledMoveRestoresUncontestedFilesAndReportsExternalEdit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("source.md")
+        try Data("source".utf8).write(to: source)
+        let files = ["a.md", "b.md", "c.md"].map { root.appendingPathComponent($0) }
+        for url in files { try Data("[[source]]".utf8).write(to: url) }
+        let plan = try WorkspaceFileOperations.planMove(source: source,
+            destination: root.appendingPathComponent("moved.md"), root: root)
+        let worker = Task.detached {
+            try plan.apply { data, url in
+                try data.write(to: url, options: .atomic)
+                if url.lastPathComponent == "b.md" {
+                    try Data("external".utf8).write(to: files[0], options: .atomic)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        }
+        do {
+            try await worker.value
+            XCTFail("Expected an incomplete rollback")
+        } catch let WorkspaceFileOperationError.rollbackFailed(urls) {
+            XCTAssertEqual(urls.map(\.lastPathComponent), ["a.md"])
+        }
+        XCTAssertEqual(try Data(contentsOf: source), Data("source".utf8))
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) },
+                       ["external", "[[source]]", "[[source]]"].map { Data($0.utf8) })
+    }
+
+    func testMoveRollbackLeavesReplacedDestinationInPlace() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("source.md")
+        let destination = root.appendingPathComponent("moved.md")
+        try Data("source".utf8).write(to: source)
+        let plan = try WorkspaceFileOperations.planMove(source: source, destination: destination, root: root)
+        try plan.apply()
+        try Data("external".utf8).write(to: destination, options: .atomic)
+        XCTAssertThrowsError(try plan.validateAppliedData())
+        XCTAssertThrowsError(try plan.rollback()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("moved.md"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: destination), Data("external".utf8))
+    }
+
+    func testRollbackDoesNotMoveAReplacementFolderOrRewriteItsContents() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("drafts")
+        let destination = root.appendingPathComponent("nested/moved")
+        let manager = FileManager.default
+        try manager.createDirectory(at: source, withIntermediateDirectories: true)
+        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("[link](../other.md)".utf8).write(to: source.appendingPathComponent("note.md"))
+        try Data("other".utf8).write(to: root.appendingPathComponent("other.md"))
+        let plan = try WorkspaceFileOperations.planMove(source: source, destination: destination, root: root)
+        XCTAssertEqual(plan.changedLinks, 1)
+        try plan.apply()
+        let note = destination.appendingPathComponent("note.md")
+        let updated = try Data(contentsOf: note)
+        try manager.moveItem(at: destination, to: root.appendingPathComponent("elsewhere"))
+        try manager.createDirectory(at: destination, withIntermediateDirectories: false)
+        try updated.write(to: note)
+        XCTAssertThrowsError(try plan.validateAppliedData())
+        XCTAssertThrowsError(try plan.rollback()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("nested/moved"))
+        }
+        XCTAssertFalse(manager.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: note), updated)
+    }
+
     func testPlanStopsWhenDocumentChangesBeforeApply() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

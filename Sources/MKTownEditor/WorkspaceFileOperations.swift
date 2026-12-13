@@ -7,7 +7,7 @@ enum WorkspaceFileOperationError: LocalizedError {
     case sourceMissing
     case unreadableDocument(URL)
     case documentChanged(URL)
-    case rollbackFailed
+    case rollbackFailed([URL])
     case indexTruncated
     case invalidName
     case workspaceChanged
@@ -21,7 +21,9 @@ enum WorkspaceFileOperationError: LocalizedError {
         case .sourceMissing: String(localized: "元のファイルまたはフォルダが見つかりません。")
         case let .unreadableDocument(url): String(localized: "リンクを確認するための書類を読めません: \(url.lastPathComponent)")
         case let .documentChanged(url): String(localized: "確認後に書類が変更されました: \(url.lastPathComponent)")
-        case .rollbackFailed: String(localized: "変更の復元に失敗しました。ファイルを確認してください。")
+        case let .rollbackFailed(urls):
+            String(localized: "次の項目を復元できませんでした。内容を確認してください。") + "\n" +
+                urls.map(\.path).joined(separator: "\n")
         case .indexTruncated: String(localized: "ファイル一覧が上限を超えたため、リンク更新を安全に確認できません。")
         case .invalidName: String(localized: "ファイル名またはフォルダ名を確認してください。")
         case .workspaceChanged: String(localized: "確認後にワークスペース内の書類が増減しました。もう一度確認してください。")
@@ -182,10 +184,76 @@ struct WorkspaceDocumentSnapshot: Sendable {
     let metadata: WorkspaceFileMetadata
 }
 
+/// A failed writer can throw either before or after replacing its file. Only undo
+/// attempts that reached the writer, and only while the exact output is still there.
+struct WorkspaceFileEdit {
+    typealias Writer = (Data, URL) throws -> Void
+    let url: URL
+    let original: Data
+    let updated: Data
+
+    static func writeAtomically(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+    }
+
+    static func apply(_ edits: [Self], attempted: inout [Self], write: Writer) throws {
+        for edit in edits {
+            try Task.checkCancellation()
+            try edit.coordinate { url in
+                try Task.checkCancellation()
+                guard (try? Data(contentsOf: url)) == edit.original else {
+                    throw WorkspaceFileOperationError.documentChanged(edit.url)
+                }
+                attempted.append(edit)
+                try write(edit.updated, url)
+            }
+        }
+        try Task.checkCancellation()
+    }
+
+    static func restore(_ attempted: [Self]) -> [URL] {
+        // Cancellation of the operation must not interrupt recovery.
+        var failed: [URL] = []
+        for edit in attempted.reversed() {
+            do {
+                try edit.coordinate { url in
+                    let current = try Data(contentsOf: url)
+                    if current == edit.original { return }
+                    guard current == edit.updated else {
+                        throw WorkspaceFileOperationError.documentChanged(edit.url)
+                    }
+                    try writeAtomically(edit.original, to: url)
+                }
+            } catch {
+                failed.append(edit.url)
+            }
+        }
+        return failed
+    }
+
+    private func coordinate(_ body: (URL) throws -> Void) throws {
+        var error: NSError?
+        var result: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &error) { target in
+            result = Result {
+                guard target.standardizedFileURL.path == url.standardizedFileURL.path,
+                      target.resolvingSymlinksInPath().standardizedFileURL.path == url.standardizedFileURL.path else {
+                    throw WorkspaceFileOperationError.documentChanged(url)
+                }
+                try body(target)
+            }
+        }
+        if let error { throw error }
+        guard let result else { throw WorkspaceFileOperationError.documentChanged(url) }
+        try result.get()
+    }
+}
+
 struct WorkspaceMovePlan: Sendable {
     let rootURL: URL
     let sourceURL: URL
     let destinationURL: URL
+    let sourceIdentity: ItemIdentity
     let changes: [WorkspaceDocumentChange]
     let inspectedDocuments: [WorkspaceDocumentSnapshot]
     let inspectedOpenDocuments: [URL: MarkdownDocument]
@@ -193,6 +261,20 @@ struct WorkspaceMovePlan: Sendable {
     var isTruncated = false
     var readMetadata: WorkspaceFileMetadata.Reader = WorkspaceFileMetadata.read
     var scanMaximumEntries = WorkspaceFileIndex.maximumEntries
+
+    // Folders and attachments have no document bytes in the plan. Check that
+    // the item at the path still belongs to this move before moving it back.
+    struct ItemIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ url: URL) throws {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { throw WorkspaceFileOperationError.sourceMissing }
+            device = info.st_dev
+            inode = info.st_ino
+        }
+    }
 
     var changedLinks: Int { changes.reduce(0) { $0 + $1.linkCount } }
 
@@ -244,35 +326,67 @@ struct WorkspaceMovePlan: Sendable {
         }
     }
 
-    func apply() throws {
-        let manager = FileManager.default
+    private var edits: [WorkspaceFileEdit] {
+        changes.compactMap { change in
+            guard change.linkCount > 0 else { return nil }
+            return WorkspaceFileEdit(url: change.newURL, original: change.originalData, updated: change.updatedData)
+        }
+    }
+
+    func apply(write: WorkspaceFileEdit.Writer = WorkspaceFileEdit.writeAtomically) throws {
         try validateCurrentState()
         try Task.checkCancellation()
-        try manager.moveItem(at: sourceURL, to: destinationURL)
-        var written: [WorkspaceDocumentChange] = []
+        try move(from: sourceURL, to: destinationURL)
+        var attempted: [WorkspaceFileEdit] = []
         do {
-            for change in changes where change.linkCount > 0 {
-                try Task.checkCancellation()
-                written.append(change)
-                try change.updatedData.write(to: change.newURL, options: .atomic)
-            }
+            try WorkspaceFileEdit.apply(edits, attempted: &attempted, write: write)
         } catch {
-            // Documents not yet written keep their bytes and metadata, so a later plan
-            // can still trust them; only the ones already rewritten are restored.
-            var restored = true
-            for change in written.reversed() {
-                do { try change.originalData.write(to: change.newURL, options: .atomic) }
-                catch { restored = false }
-            }
-            do { try manager.moveItem(at: destinationURL, to: sourceURL) }
-            catch { restored = false }
-            if !restored { throw WorkspaceFileOperationError.rollbackFailed }
+            try rollback(attempted)
             throw error
         }
     }
 
+    private func move(from: URL, to: URL) throws {
+        let coordinator = NSFileCoordinator()
+        var error: NSError?
+        var result: Result<Void, Error>?
+        coordinator.coordinate(writingItemAt: from, options: .forMoving,
+                               writingItemAt: to, options: [], error: &error) { origin, target in
+            result = Result {
+                guard origin.path == from.path, target.path == to.path,
+                      origin.resolvingSymlinksInPath().standardizedFileURL.path == from.path,
+                      target.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+                        == to.deletingLastPathComponent().path else {
+                    throw WorkspaceFileOperationError.workspaceChanged
+                }
+                if let document = changes.first(where: { $0.oldURL == sourceURL }) {
+                    // Rewriting links atomically can change the document's inode.
+                    guard (try? Data(contentsOf: origin)) == document.originalData else {
+                        throw WorkspaceFileOperationError.documentChanged(from)
+                    }
+                } else if try ItemIdentity(origin) != sourceIdentity {
+                    throw WorkspaceFileOperationError.documentChanged(from)
+                }
+                guard !FileManager.default.fileExists(atPath: target.path) else {
+                    throw WorkspaceFileOperationError.destinationExists
+                }
+                coordinator.item(at: origin, willMoveTo: target)
+                try FileManager.default.moveItem(at: origin, to: target)
+                coordinator.item(at: origin, didMoveTo: target)
+            }
+        }
+        if let error { throw error }
+        guard let result else { throw WorkspaceFileOperationError.workspaceChanged }
+        try result.get()
+    }
+
     func validateAppliedData() throws {
-        for change in changes where change.linkCount > 0 {
+        if !changes.contains(where: { $0.oldURL == sourceURL }),
+           (try? ItemIdentity(destinationURL)) != sourceIdentity {
+            throw WorkspaceFileOperationError.documentChanged(destinationURL)
+        }
+        for change in changes {
+            try Task.checkCancellation()
             guard let current = try? Data(contentsOf: change.newURL),
                   current == change.updatedData else {
                 throw WorkspaceFileOperationError.documentChanged(change.newURL)
@@ -281,14 +395,22 @@ struct WorkspaceMovePlan: Sendable {
     }
 
     func rollback() throws {
-        var restored = true
-        for change in changes where change.linkCount > 0 {
-            do { try change.originalData.write(to: change.newURL, options: .atomic) }
-            catch { restored = false }
+        try rollback(edits)
+    }
+
+    private func rollback(_ attempted: [WorkspaceFileEdit]) throws {
+        // A replacement folder may contain different files at the same paths.
+        let sameItem = (try? ItemIdentity(destinationURL)) == sourceIdentity
+        let safe = sameItem ? attempted : attempted.filter { !$0.url.path.hasPrefix(destinationURL.path + "/") }
+        var failed = WorkspaceFileEdit.restore(safe)
+        do {
+            try move(from: destinationURL, to: sourceURL)
+            // After undoing a folder move, report the paths where the files are now.
+            failed = failed.map { WorkspaceFileOperations.mapped($0, from: destinationURL, to: sourceURL) }
+        } catch {
+            if !failed.contains(destinationURL) { failed.append(destinationURL) }
         }
-        do { try FileManager.default.moveItem(at: destinationURL, to: sourceURL) }
-        catch { restored = false }
-        if !restored { throw WorkspaceFileOperationError.rollbackFailed }
+        if !failed.isEmpty { throw WorkspaceFileOperationError.rollbackFailed(failed) }
     }
 }
 
@@ -312,6 +434,7 @@ enum WorkspaceFileOperations {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw WorkspaceFileOperationError.destinationExists
         }
+        let sourceIdentity = try WorkspaceMovePlan.ItemIdentity(source)
         let index = try WorkspaceFileIndex.scan(root: root, maximumEntries: scanMaximumEntries)
         guard !index.isTruncated else { throw WorkspaceFileOperationError.indexTruncated }
         let documents = markdownFiles(in: index.nodes)
@@ -363,7 +486,7 @@ enum WorkspaceFileOperations {
             }
         }
         return WorkspaceMovePlan(rootURL: root, sourceURL: source,
-                                 destinationURL: destination, changes: changes,
+                                 destinationURL: destination, sourceIdentity: sourceIdentity, changes: changes,
                                  inspectedDocuments: inspectedDocuments,
                                  inspectedOpenDocuments: inspectedOpenDocuments,
                                  skippedDocuments: skippedDocuments, isTruncated: index.isTruncated,
@@ -512,7 +635,7 @@ enum WorkspaceFileOperations {
         return escapedPath + fragment
     }
 
-    private static func mapped(_ url: URL, from source: URL, to destination: URL) -> URL {
+    fileprivate static func mapped(_ url: URL, from source: URL, to destination: URL) -> URL {
         let canonicalURL = url.resolvingSymlinksInPath().standardizedFileURL
         let canonicalSource = source.resolvingSymlinksInPath().standardizedFileURL
         guard isInside(canonicalURL, root: canonicalSource) else { return canonicalURL }

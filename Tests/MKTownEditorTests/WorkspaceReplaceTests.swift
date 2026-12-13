@@ -119,6 +119,47 @@ final class WorkspaceReplaceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: b, encoding: .utf8), "foo b")
     }
 
+    func testReplaceRechecksEachFileImmediatelyBeforeWriting() throws {
+        let root = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let a = root.appendingPathComponent("a.md")
+        let b = root.appendingPathComponent("b.md")
+        for url in [a, b] { try Data("foo".utf8).write(to: url) }
+        let plan = try WorkspaceReplace.plan(root: root,
+            options: WorkspaceSearchOptions(query: "foo"), replacement: "bar")
+        XCTAssertThrowsError(try plan.apply(selectedURLs: [a, b], openDocuments: []) { data, url in
+            try data.write(to: url, options: .atomic)
+            if url.lastPathComponent == "a.md" { try Data("new".utf8).write(to: b) }
+        }) { error in
+            XCTAssertTrue(error.localizedDescription.contains("b.md"))
+        }
+        XCTAssertEqual(try Data(contentsOf: a), Data("foo".utf8))
+        XCTAssertEqual(try Data(contentsOf: b), Data("new".utf8))
+    }
+
+    func testFailedReplacePreservesExternalEditsAndRestoresOtherFiles() throws {
+        let root = try workspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = ["a.md", "b.md", "c.md"].map { root.appendingPathComponent($0) }
+        for url in files { try Data("foo".utf8).write(to: url) }
+        let plan = try WorkspaceReplace.plan(root: root,
+            options: WorkspaceSearchOptions(query: "foo"), replacement: "bar")
+        XCTAssertThrowsError(try plan.apply(selectedURLs: Set(files), openDocuments: []) { data, url in
+            if url.lastPathComponent == "c.md" {
+                try Data("new".utf8).write(to: files[1], options: .atomic)
+                try Data("external".utf8).write(to: url)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try data.write(to: url, options: .atomic)
+        }) { error in
+            XCTAssertTrue(error.localizedDescription.contains("b.md"))
+            XCTAssertTrue(error.localizedDescription.contains("c.md"))
+            XCTAssertFalse(error.localizedDescription.contains("a.md"))
+        }
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) },
+                       ["foo", "new", "external"].map { Data($0.utf8) })
+    }
+
     func testStructuralScopeLimitsReplacementToCodeBlocks() throws {
         let root = try workspace()
         defer { try? FileManager.default.removeItem(at: root) }

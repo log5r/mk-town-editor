@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 enum WorkspaceReplaceError: LocalizedError {
@@ -6,7 +5,6 @@ enum WorkspaceReplaceError: LocalizedError {
     case tooManyMatches
     case documentChanged(URL)
     case documentOpen(URL)
-    case rollbackFailed
 
     var errorDescription: String? {
         switch self {
@@ -14,7 +12,6 @@ enum WorkspaceReplaceError: LocalizedError {
         case .tooManyMatches: String(localized: "一致が10,000件を超えました。対象パターンを絞ってください。")
         case let .documentChanged(url): String(localized: "確認後に書類が変更されました: \(url.lastPathComponent)")
         case let .documentOpen(url): String(localized: "書類が開いています。保存して閉じてから置換してください: \(url.lastPathComponent)")
-        case .rollbackFailed: String(localized: "変更の復元に失敗しました。対象ファイルを確認してください。")
         }
     }
 }
@@ -42,9 +39,7 @@ struct WorkspaceReplacePlan: Sendable {
     var matchCount: Int { changes.reduce(0) { $0 + $1.matches.count } }
 
     func apply(selectedURLs: Set<URL>, openDocuments: [URL],
-               write: (Data, URL) throws -> Void = { data, url in
-                   try data.write(to: url, options: .atomic)
-               }) throws {
+               write: WorkspaceFileEdit.Writer = WorkspaceFileEdit.writeAtomically) throws {
         let selectedPaths = Set(selectedURLs.map {
             $0.resolvingSymlinksInPath().standardizedFileURL.path
         })
@@ -56,26 +51,21 @@ struct WorkspaceReplacePlan: Sendable {
             $0.resolvingSymlinksInPath().standardizedFileURL.path
         })
         for change in selected {
+            try Task.checkCancellation()
             let path = change.url.resolvingSymlinksInPath().standardizedFileURL.path
             guard !openPaths.contains(path) else { throw WorkspaceReplaceError.documentOpen(change.url) }
             guard let data = try? Data(contentsOf: change.url),
-                  Data(SHA256.hash(data: data)) == Data(SHA256.hash(data: change.originalData)) else {
+                  data == change.originalData else {
                 throw WorkspaceReplaceError.documentChanged(change.url)
             }
         }
-        var written: [WorkspaceReplaceChange] = []
+        let edits = selected.map { WorkspaceFileEdit(url: $0.url, original: $0.originalData, updated: $0.updatedData) }
+        var attempted: [WorkspaceFileEdit] = []
         do {
-            for change in selected {
-                written.append(change)
-                try write(change.updatedData, change.url)
-            }
+            try WorkspaceFileEdit.apply(edits, attempted: &attempted, write: write)
         } catch {
-            var restored = true
-            for change in written.reversed() {
-                do { try change.originalData.write(to: change.url, options: .atomic) }
-                catch { restored = false }
-            }
-            if !restored { throw WorkspaceReplaceError.rollbackFailed }
+            let failed = WorkspaceFileEdit.restore(attempted)
+            if !failed.isEmpty { throw WorkspaceFileOperationError.rollbackFailed(failed) }
             throw error
         }
     }
@@ -117,7 +107,8 @@ enum WorkspaceReplace {
             guard document.replaceText(in: entries.map(\.sourceRange), with: replacement, preservingNewlines: false) else {
                 throw WorkspaceReplaceError.documentChanged(url)
             }
-            return WorkspaceReplaceChange(url: url, relativePath: entries[0].relativePath,
+            return WorkspaceReplaceChange(url: url.resolvingSymlinksInPath().standardizedFileURL,
+                                          relativePath: entries[0].relativePath,
                                           originalData: data, updatedData: try document.encodedData(for: url),
                                           matches: entries, previews: previews)
         }
