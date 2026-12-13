@@ -16,22 +16,55 @@ enum MarkdownSafeHTML {
     /// Markdown のリンク書き換えに使う原文の UTF-16 位置と改行は変えない。
     static func resourceText(in source: String, analysis: MarkdownAnalysis)
         -> (text: String, references: [String: MarkdownReference], htmlSource: String) {
-        let comments = source.contains("<!--") ? convert(source, analysis: analysis).comments : []
-        // コメント内に同じラベルの定義やコードフェンスが先に現れる場合も、
-        // コメントを除いた本文で最初の定義と実際のコードブロックを求める。
-        let htmlSource = emptyComments(in: source, ranges: comments)
-        let parsed = comments.isEmpty ? analysis : MarkdownAnalysis(htmlSource, dialect: analysis.dialect)
+        let (parsed, comments) = excludingComments(from: analysis)
         var excluded = parsed.blocks.filter { isLiteralBlock($0, dialect: parsed.dialect) }.map(\.sourceRange)
         if let frontMatter = parsed.frontMatter { excluded.append(frontMatter.sourceRange) }
         let prose = MarkdownAnalysis.maskedRegions(in: source, ranges: excluded + comments)
-        let code = MarkdownInlineSyntax.codeSpanRanges(in: prose)
-        return (MarkdownAnalysis.maskedRegions(in: prose, ranges: code), parsed.references, htmlSource)
+        let code = inlineCodeRanges(in: prose, analysis: parsed)
+        return (MarkdownAnalysis.maskedRegions(in: prose, ranges: code), parsed.references, parsed.source)
+    }
+
+    // 別の段落や表のセルにあるバッククォートを対にすると、その間の引用や添付が消えてしまう。
+    private static func inlineCodeRanges(in prose: String, analysis: MarkdownAnalysis) -> [NSRange] {
+        guard prose.contains("`") else { return [] }
+        let text = prose as NSString
+        var scopes = analysis.footnotes.definitionRanges
+        for block in analysis.blocks {
+            switch block.kind {
+            case .paragraph, .heading, .unorderedList, .orderedList:
+                scopes.append(block.sourceRange)
+            case .table:
+                if let table = block.table {
+                    scopes += MarkdownTableEditing.cellSourceRanges(
+                        in: analysis.source as NSString, table: table, startingAt: block.sourceRange.location)
+                }
+            case .quote, .codeBlock, .horizontalRule, .blank:
+                // 引用の中身は個々の子ブロックで調べる。
+                break
+            }
+        }
+        return scopes.flatMap { scope in
+            MarkdownInlineSyntax.codeSpanRanges(in: text.substring(with: scope)).map {
+                NSRange(location: scope.location + $0.location, length: $0.length)
+            }
+        }
     }
 
     private static func isLiteralBlock(_ block: MarkdownBlock, dialect: MarkdownDialect) -> Bool {
         if block.kind == .codeBlock { return true }
         return dialect == .extended && block.kind == .paragraph && block.content.contains("$$")
             && MarkdownMath.displayFormula(block.content) != nil
+    }
+
+    static func excludingComments(from analysis: MarkdownAnalysis)
+        -> (analysis: MarkdownAnalysis, comments: [NSRange]) {
+        let source = analysis.source
+        let comments = source.contains("<!--") ? convert(source, analysis: analysis).comments : []
+        guard !comments.isEmpty else { return (analysis, []) }
+        // コメント内に同じラベルの定義やコードフェンスが先に現れる場合も、
+        // コメントを除いた本文で最初の定義と実際のコードブロックを求める。
+        let htmlSource = emptyComments(in: source, ranges: comments)
+        return (MarkdownAnalysis(htmlSource, dialect: analysis.dialect), comments)
     }
 
     /// 段落をまたぐコメントを描画前に空にする。行頭を空白にするとインデントコードに

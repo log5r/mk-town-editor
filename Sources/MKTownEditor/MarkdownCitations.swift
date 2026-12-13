@@ -186,61 +186,67 @@ struct MarkdownCitationCatalog: Equatable, Sendable {
         } || analysis.footnotes.entries.contains { replaceInline($0.content) != $0.content }
     }
 
+    private static let citationPattern = try! NSRegularExpression(pattern: #"(?<!\\)\[@([^\[\]\s]+)\]"#)
+
     func replaceInline(_ source: String) -> String {
+        replaceCitations(in: source, onCitation: { _ in })
+    }
+
+    /// 検索用の本文ではコードなどを同じ UTF-16 長の空白で隠し、置換箇所以外は原文から写す。
+    private func replaceCitations(in source: String, searchableText: String? = nil,
+                                  onCitation: (Int) -> Void) -> String {
         guard !entries.isEmpty, source.contains("[@") else { return source }
-        let chars = Array(source)
+        let searchable = searchableText ?? MarkdownAnalysis.maskedRegions(
+            in: source, ranges: MarkdownInlineSyntax.codeSpanRanges(in: source))
+        let original = source as NSString
         var result = ""
-        var index = 0
-        var codeTicks = 0
-        while index < chars.count {
-            if chars[index] == "`" {
-                let count = chars[index...].prefix(while: { $0 == "`" }).count
-                if codeTicks == 0 { codeTicks = count }
-                else if codeTicks == count { codeTicks = 0 }
-                result += String(chars[index..<(index + count)])
-                index += count
-                continue
-            }
-            if codeTicks == 0, chars[index] == "[", index + 2 < chars.count,
-               chars[index + 1] == "@", !escaped(chars, index),
-               let end = chars[(index + 2)...].firstIndex(of: "]") {
-                let key = String(chars[(index + 2)..<end])
-                if key.allSatisfy({ $0.isLetter || $0.isNumber || "_:.+-".contains($0) }),
-                   let number = numbers[key] {
-                    result += "[\(number)]"
-                    index = end + 1
-                    continue
-                }
-            }
-            result.append(chars[index])
-            index += 1
+        var start = 0
+        for match in Self.citationPattern.matches(in: searchable, range: NSRange(location: 0, length: original.length)) {
+            let key = original.substring(with: match.range(at: 1))
+            guard key.allSatisfy({ $0.isLetter || $0.isNumber || "_:.+-".contains($0) }),
+                  let number = numbers[key] else { continue }
+            onCitation(number)
+            result += original.substring(with: NSRange(location: start, length: match.range.location - start))
+            result += "[\(number)]"
+            start = NSMaxRange(match.range)
         }
-        return result
+        guard start > 0 else { return source }
+        return result + original.substring(from: start)
+    }
+
+    /// 共有キャッシュには引用済みの番号を残さず、出力ごとに実際に置換した番号だけを集める。
+    final class Bibliography {
+        private let catalog: MarkdownCitationCatalog
+        private var numbers: Set<Int> = []
+
+        init(_ catalog: MarkdownCitationCatalog) {
+            self.catalog = catalog
+        }
+
+        func replaceInline(_ source: String, searchableText: String? = nil) -> String {
+            catalog.replaceCitations(in: source, searchableText: searchableText) { numbers.insert($0) }
+        }
+
+        var entries: [(number: Int, entry: BibTeXEntry)] {
+            numbers.sorted().map { ($0, catalog.entries[$0 - 1]) }
+        }
+
+        // 欠番があると自動採番で本文とずれるため、番号を文字として書き出す。
+        var needsExplicitNumbers: Bool { (numbers.max() ?? 0) != numbers.count }
     }
 
     func materialize(_ markdown: String) -> String {
-        var fence: String?
-        var transformed: [String] = []
-        for line in markdown.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                let marker = String(trimmed.prefix(3))
-                if fence == nil { fence = marker }
-                else if fence == marker { fence = nil }
-                transformed.append(line)
-            } else {
-                transformed.append(fence == nil ? replaceInline(line) : line)
-            }
-        }
-        let body = transformed.joined(separator: "\n")
-        guard body != markdown, !entries.isEmpty else { return body }
+        guard !entries.isEmpty, markdown.contains("[@") else { return markdown }
+        let bibliography = Bibliography(self)
+        let searchable = MarkdownSafeHTML.resourceText(in: markdown, analysis: MarkdownAnalysis(markdown)).text
+        let body = bibliography.replaceInline(markdown, searchableText: searchable)
+        let cited = bibliography.entries
+        guard !cited.isEmpty else { return body }
+        let explicit = bibliography.needsExplicitNumbers
+        let separator = explicit ? "\\. " : ". "
         return body.trimmingCharacters(in: .newlines) + "\n\n## 参考文献\n\n" +
-            entries.enumerated().map { "\($0.offset + 1). \($0.element.bibliographyText)" }
-                .joined(separator: "\n") + "\n"
-    }
-
-    private func escaped(_ chars: [Character], _ index: Int) -> Bool {
-        index > 0 && chars[index - 1] == "\\"
+            cited.map { "\($0.number)\(separator)\($0.entry.bibliographyText)" }
+                .joined(separator: explicit ? "\n\n" : "\n") + "\n"
     }
 }
 
