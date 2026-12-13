@@ -12,6 +12,21 @@ enum MarkdownSafeHTML {
     private static let hrefPattern = try! NSRegularExpression(
         pattern: #"(?i)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
 
+    /// 画像の先読みと持ち出し用の添付収集で、同じ範囲を除外する。
+    /// Markdown のリンク書き換えに使う原文の UTF-16 位置と改行は変えない。
+    static func resourceText(in source: String, analysis: MarkdownAnalysis)
+        -> (text: String, references: [String: MarkdownReference], comments: [NSRange]) {
+        let blocks = analysis.blocks.filter { $0.kind == .codeBlock }.map(\.sourceRange)
+        let prose = MarkdownAnalysis.maskedRegions(in: source, ranges: blocks)
+        let (code, comments) = MarkdownInlineSyntax.codeAndCommentRanges(in: prose)
+        let text = MarkdownAnalysis.maskedRegions(in: prose, ranges: code + comments)
+        guard !comments.isEmpty else { return (text, analysis.references, []) }
+        let references = analysis.references.filter { _, reference in
+            !MarkdownInlineSyntax.intersects(reference.sourceRange, sortedRanges: comments)
+        }
+        return (text, references, comments)
+    }
+
     static func previewMarkdown(_ source: String) -> String {
         guard source.contains("<") else { return source }
         let characters = Array(source)

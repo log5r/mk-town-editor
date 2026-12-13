@@ -1,6 +1,6 @@
 # HTML書き出しでのローカル画像・メディアの参照方法
 
-Issue #41 と #169 の修正で決めた設計と、検証方法をまとめる。
+Issue #41、#169、#174 の修正で決めた設計と、検証方法をまとめる。
 
 ## 症状と原因
 
@@ -24,8 +24,8 @@ Issue #41 と #169 の修正で決めた設計と、検証方法をまとめる�
 | 戦略 | 画像 | メディア・添付リンク | 使う呼び出し元 |
 | --- | --- | --- | --- |
 | `.embedBase64`（既定） | base64 で埋め込む | メディアは `outputURL` があればそこからの相対パス、なければ絶対 `file:` URL。添付リンクは原文のまま | 単体HTML書き出し、PDF、リッチテキストコピー、スライドPDF |
-| `.relative(pathMap:)` | 対応表の値。対応がなければ代替テキスト | 対応表の値（`#`/`?` 以降は保持）。対応がなければメディアはラベルのみ、リンクは原文のまま | 持ち出し用パッケージ |
-| `.resolver(_:)` | 描画中に関数へ問い合わせる。意味は `.relative` と同じ | 同左 | WordPress公開（アップロード対象の収集） |
+| `.relative(pathMap:)` | 対応表の値。対応がなければ代替テキスト | 対応表の値（`#`/`?` 以降は保持）。対応がなければメディアはラベルのみ、リンクは原文のまま | 固定の対応表を使う描画テスト |
+| `.resolver(_:)` | 描画中に関数へ問い合わせる。意味は `.relative` と同じ | 同左 | 持ち出し用パッケージ、WordPress公開 |
 
 対応表にない画像を base64 に戻さないのは、パッケージで二重保存が再発するのを防ぐためである。
 
@@ -39,9 +39,15 @@ PDF、リッチテキストコピー、スライドPDFは保存先のHTMLが存�
 
 ## 持ち出し用パッケージ
 
-`PortablePackagePlanner` は、先にMarkdownを走査して `assets/` へのコピー対象と対応表を決め、
-その対応表を `.relative(pathMap:)` に渡してHTMLを描画する。以前の `<a href>` を正規表現で書き換える後処理は、
-書き出し側の対応表で置き換えたため削除した。
+以前は原文で見つけた添付をすべてコピーしていたため、HTMLコメントで隠した資料もフォルダやZIPに入った。
+プレビューも同じ理由で、コメント内の外部画像を取得していた（#174）。
+
+`PortablePackagePlanner` と `RemoteImageStore` は `MarkdownSafeHTML.resourceText` でコードとコメントを除外する。
+改行とUTF-16の位置を保つので、Markdown形式ではコメントを残したまま、本文の参照先だけを書き換えられる。
+コメント内だけのファイルはコピーせず、欠落や外部画像の検査にも含めない。
+
+HTML形式では段落をまたぐコメントの内容も描画前に取り除く。描画中に `.resolver` が `assets/` 内のパスを返した
+ファイルだけをコピーする。同じファイルが本文に何度出ても、解決済みのファイルURLごとに1件にまとめる。
 
 ## WordPress公開
 
@@ -78,11 +84,13 @@ HTTP 413 には送信サイズの上限を説明する専用のメッセージ�
 ## 回帰確認
 
 ```sh
-bash Tools/run-logged.sh test swift test --force-resolved-versions --filter 'PublicationTests|MarkdownHTMLExporterTests|PortablePackageExporterTests|MarkdownMediaTests|DocumentWorkTests'
+bash Tools/run-logged.sh test swift test --force-resolved-versions --filter 'PublicationTests|MarkdownHTMLExporterTests|PortablePackageExporterTests|MarkdownMediaTests|DocumentWorkTests|LocalImagePreviewTests'
 ```
 
 - `PortablePackageExporterTests.testHTMLPackageReferencesCopiedAssetsInsteadOfEmbeddingThem`: `index.html` が
   `assets/` を参照し、`data:` と `file:` を含まず、画像サイズより十分小さいことを確認する。
+- #174 の回帰テストはフォルダと展開したZIPの両方でファイル一覧と本文を確認する。プレビューは
+  解析済みのスナップショットを使う場合も直接抽出する場合も、差し替えた通信処理に表示中のURLだけが渡ることを確認する。
 - `PublicationTests.testWordPressUploadsLocalFilesBeforePostingAndReplacesSources`: 差し替えたネットワーク層で、
   アップロード、`source_url` への置き換え、投稿の順に送ることを確認する。
 - #169 の回帰テストでは、同名・同サイズ・同じ更新日時の差し替え、後続の動画の末尾だけの変更、
