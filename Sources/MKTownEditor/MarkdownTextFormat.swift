@@ -175,7 +175,9 @@ struct MarkdownTextFormat: Equatable {
     static func read(_ data: Data) throws -> (text: String, format: Self) {
         let bom = data.starts(with: [0xEF, 0xBB, 0xBF])
         let payload = bom ? data.dropFirst(3) : data[...]
-        guard let value = decodeUTF8Payload(payload) else {
+        // BOM-less UTF-16 can also be valid UTF-8 with embedded NULs. Without
+        // an explicit encoding, don't open ambiguous bytes for autosave.
+        guard bom || !payload.contains(0), let value = decodeUTF8Payload(payload) else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }
         return read(text: value, hasUTF8BOM: bom)
