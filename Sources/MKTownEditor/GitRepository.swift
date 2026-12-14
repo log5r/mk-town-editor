@@ -67,10 +67,10 @@ enum GitRepository {
         let status = try run(in: root, arguments: ["status", "--short", "--untracked-files=normal"])
         let hasHead = (try? run(in: root, arguments: ["rev-parse", "--verify", "HEAD"])) != nil
         let diff = hasHead ? try run(in: root,
-            arguments: ["diff", "--no-ext-diff", "HEAD", "--", relativePath]) : ""
+            arguments: ["diff", "--no-ext-diff", "HEAD"], paths: [relativePath]) : ""
         let historyText = hasHead ? try run(in: root, arguments: [
-            "log", "-n", "40", "--format=%H%x1f%h%x1f%s", "--", relativePath
-        ]) : ""
+            "log", "-n", "40", "--format=%H%x1f%h%x1f%s"
+        ], paths: [relativePath]) : ""
         let history = historyText.split(separator: "\n").compactMap { line -> GitRevision? in
             let parts = line.split(separator: "\u{1f}", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3 else { return nil }
@@ -114,9 +114,9 @@ enum GitRepository {
     static func diff(for path: String, in root: URL, staged: Bool) throws -> String {
         try validate([path], in: root)
         let arguments = staged
-            ? ["diff", "--cached", "--no-ext-diff", "--", path]
-            : ["diff", "--no-ext-diff", "--", path]
-        return try run(in: root, arguments: arguments)
+            ? ["diff", "--cached", "--no-ext-diff"]
+            : ["diff", "--no-ext-diff"]
+        return try run(in: root, arguments: arguments, paths: [path])
     }
 
     static func stage(_ paths: [String], in root: URL) throws {
@@ -125,15 +125,15 @@ enum GitRepository {
         guard paths.allSatisfy({ !conflicts.contains($0) }) else {
             throw GitRepositoryError.unresolvedConflict
         }
-        _ = try run(in: root, arguments: ["add", "--"] + paths)
+        _ = try run(in: root, arguments: ["add"], paths: paths)
     }
 
     static func unstage(_ paths: [String], in root: URL) throws {
         try validate(paths, in: root)
         let hasHead = (try? run(in: root, arguments: ["rev-parse", "--verify", "HEAD"])) != nil
-        let arguments = hasHead ? ["reset", "-q", "HEAD", "--"] + paths
-            : ["rm", "--cached", "--"] + paths
-        _ = try run(in: root, arguments: arguments)
+        let arguments = hasHead ? ["reset", "-q", "HEAD"]
+            : ["rm", "--cached"]
+        _ = try run(in: root, arguments: arguments, paths: paths)
     }
 
     static func stageResolvedConflict(_ path: String, in root: URL) throws {
@@ -147,7 +147,7 @@ enum GitRepository {
               !source.components(separatedBy: .newlines).contains(where: {
                   $0.hasPrefix("<<<<<<< ") || $0.hasPrefix("=======") || $0.hasPrefix(">>>>>>> ")
               }) else { throw GitRepositoryError.unresolvedConflict }
-        _ = try run(in: root, arguments: ["add", "--", path])
+        _ = try run(in: root, arguments: ["add"], paths: [path])
     }
 
     static func commit(message: String, in root: URL, runsHooks: Bool = true) throws {
@@ -188,6 +188,11 @@ enum GitRepository {
         let extra = ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"].filter { !current.contains($0) }
         environment["PATH"] = (current + extra).joined(separator: ":")
         return environment
+    }
+
+    // The separator ends option parsing, but Git still expands patterns such as note[1].md.
+    private static func run(in folder: URL, arguments: [String], paths: [String]) throws -> String {
+        try run(in: folder, arguments: ["--literal-pathspecs"] + arguments + ["--"] + paths)
     }
 
     private static func run(in folder: URL, arguments: [String], timeout: TimeInterval = 8,
