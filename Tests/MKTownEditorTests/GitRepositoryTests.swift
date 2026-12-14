@@ -112,6 +112,43 @@ final class GitRepositoryTests: XCTestCase {
         XCTAssertEqual(try GitRepository.load(for: first).history.first?.subject, "Update first")
     }
 
+    func testBracketedPathSelectsOnlyTheNamedFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try git(["init", "--quiet"], in: folder)
+        try git(["config", "user.name", "Test"], in: folder)
+        try git(["config", "user.email", "test@example.invalid"], in: folder)
+        let selected = "note[1].md"
+        let other = "note1.md"
+        let document = folder.appendingPathComponent(selected)
+        let sibling = folder.appendingPathComponent(other)
+        try "base\n".write(to: document, atomically: true, encoding: .utf8)
+        try "base\n".write(to: sibling, atomically: true, encoding: .utf8)
+        try git(["add", "."], in: folder)
+        try GitRepository.unstage([selected], in: folder)
+        XCTAssertEqual(try GitRepository.statusEntries(in: folder).filter(\.isStaged).map(\.path), [other])
+        try git(["add", "."], in: folder)
+        try git(["commit", "--quiet", "-m", "Base"], in: folder)
+        try "sibling\n".write(to: sibling, atomically: true, encoding: .utf8)
+        try git(["commit", "--quiet", "-am", "Sibling only"], in: folder)
+        try "selected edit\n".write(to: document, atomically: true, encoding: .utf8)
+        try "other edit\n".write(to: sibling, atomically: true, encoding: .utf8)
+
+        let snapshot = try GitRepository.load(for: document)
+        XCTAssertEqual(snapshot.history.map(\.subject), ["Base"])
+        XCTAssertTrue(snapshot.diff.contains("+selected edit"))
+        XCTAssertFalse(snapshot.diff.contains("+other edit"))
+        XCTAssertEqual(try GitRepository.diff(for: selected, in: folder, staged: false), snapshot.diff)
+
+        try GitRepository.stage([selected], in: folder)
+        XCTAssertEqual(try GitRepository.statusEntries(in: folder).filter(\.isStaged).map(\.path), [selected])
+        try GitRepository.stage([other], in: folder)
+        XCTAssertEqual(try GitRepository.diff(for: selected, in: folder, staged: true), snapshot.diff)
+        try GitRepository.unstage([selected], in: folder)
+        XCTAssertEqual(try GitRepository.statusEntries(in: folder).filter(\.isStaged).map(\.path), [other])
+    }
+
     func testCommitRunsRepositoryHooksAndReportsTheirRejection() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -185,9 +222,12 @@ final class GitRepositoryTests: XCTestCase {
         try git(["init", "--quiet"], in: folder)
         try git(["config", "user.name", "Test"], in: folder)
         try git(["config", "user.email", "test@example.invalid"], in: folder)
-        let file = folder.appendingPathComponent("conflict.md")
+        let path = "note[1].md"
+        let file = folder.appendingPathComponent(path)
+        let sibling = folder.appendingPathComponent("note1.md")
+        try "base\n".write(to: sibling, atomically: true, encoding: .utf8)
         try "base\n".write(to: file, atomically: true, encoding: .utf8)
-        try git(["add", "--", "conflict.md"], in: folder)
+        try git(["add", "."], in: folder)
         try git(["commit", "--quiet", "-m", "Base"], in: folder)
         try git(["checkout", "--quiet", "-b", "side"], in: folder)
         try "side\n".write(to: file, atomically: true, encoding: .utf8)
@@ -197,11 +237,14 @@ final class GitRepositoryTests: XCTestCase {
         try git(["commit", "--quiet", "-am", "Main"], in: folder)
         try git(["merge", "side"], in: folder, expectedStatus: 1)
         XCTAssertTrue(try GitRepository.statusEntries(in: folder)[0].isConflicted)
-        XCTAssertThrowsError(try GitRepository.stage(["conflict.md"], in: folder))
-        XCTAssertThrowsError(try GitRepository.stageResolvedConflict("conflict.md", in: folder))
+        XCTAssertThrowsError(try GitRepository.stage([path], in: folder))
+        XCTAssertThrowsError(try GitRepository.stageResolvedConflict(path, in: folder))
+        try "other edit\n".write(to: sibling, atomically: true, encoding: .utf8)
         try XCTUnwrap("解決済み\n".data(using: .shiftJIS)).write(to: file)
-        try GitRepository.stageResolvedConflict("conflict.md", in: folder)
-        XCTAssertFalse(try GitRepository.statusEntries(in: folder)[0].isConflicted)
+        try GitRepository.stageResolvedConflict(path, in: folder)
+        let entries = try GitRepository.statusEntries(in: folder)
+        XCTAssertFalse(entries.contains(where: \.isConflicted))
+        XCTAssertEqual(entries.filter(\.isStaged).map(\.path), [path])
     }
 
     private func git(_ arguments: [String], in folder: URL, expectedStatus: Int32 = 0) throws {
