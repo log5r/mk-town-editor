@@ -187,6 +187,38 @@ final class GitRepositoryTests: XCTestCase {
                        "Add note")
     }
 
+    func testCommitSkipsAllHooksWithoutChangingConfiguredHooksPath() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let hooks = folder.appendingPathComponent(".git/custom-hooks")
+        let log = folder.appendingPathComponent(".git/hook-log")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try git(["init", "--quiet"], in: folder)
+        try git(["config", "user.name", "Test"], in: folder)
+        try git(["config", "user.email", "test@example.invalid"], in: folder)
+        try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: false)
+        try git(["config", "core.hooksPath", hooks.path], in: folder)
+        let names = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"]
+        for name in names {
+            let hook = hooks.appendingPathComponent(name)
+            try "#!/bin/sh\necho \(name) >> .git/hook-log\n".write(to: hook, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+        }
+
+        for enabled in [false, true] {
+            let message = enabled ? "Run hooks" : "Skip hooks"
+            try message.write(to: folder.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
+            try GitRepository.stage(["note.md"], in: folder)
+            try GitRepository.commit(message: message, in: folder, runsHooks: enabled)
+            if enabled {
+                let recorded = try String(contentsOf: log, encoding: .utf8)
+                XCTAssertEqual(recorded.split(separator: "\n").map(String.init), names)
+            } else {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: log.path))
+            }
+        }
+    }
+
     func testHooksFindHomebrewToolsWhenOpenedFromFinder() {
         let environment = GitRepository.environment(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/Users/x"])
         XCTAssertEqual(environment["PATH"], "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin")

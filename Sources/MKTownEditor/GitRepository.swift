@@ -43,7 +43,7 @@ enum GitRepositoryError: LocalizedError {
         case .invalidDocument: String(localized: "Git管理下の保存済み文書を選んでください。")
         case let .commandFailed(message): message
         case .timedOut: String(localized: "Gitの読み取りが時間切れになりました。")
-        case .commitTimedOut: String(localized: "コミットが時間切れになりました。リポジトリのフックが終了しなかった可能性があります。")
+        case .commitTimedOut: String(localized: "コミットが時間切れになりました。再試行する前に履歴を確認してください。")
         case .tooLarge: String(localized: "Gitの読み取り結果が大きすぎます。")
         case .invalidSelection: String(localized: "変更ファイルの選択を確認してください。")
         case .unresolvedConflict: String(localized: "競合記号を解消し、保存してからステージしてください。")
@@ -89,9 +89,9 @@ enum GitRepository {
                        decodeOutput: { try MarkdownDocument.decode($0) })
     }
 
-    static func statusEntries(in root: URL) throws -> [GitStatusEntry] {
+    static func statusEntries(in root: URL, runsHooks: Bool = true) throws -> [GitStatusEntry] {
         let output = try run(in: root,
-            arguments: ["status", "--porcelain=v1", "-z", "--untracked-files=normal"])
+            arguments: hookOptions(runsHooks) + ["status", "--porcelain=v1", "-z", "--untracked-files=normal"])
         return parseStatus(output)
     }
 
@@ -150,17 +150,21 @@ enum GitRepository {
         _ = try run(in: root, arguments: ["add"], paths: [path])
     }
 
+    private static func hookOptions(_ runsHooks: Bool) -> [String] {
+        // --no-verify still runs prepare-commit-msg and post-commit.
+        runsHooks ? [] : ["-c", "core.hooksPath=/dev/null"]
+    }
+
     static func commit(message: String, in root: URL, runsHooks: Bool = true) throws {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let entries = try statusEntries(in: root)
+        let entries = try statusEntries(in: root, runsHooks: runsHooks)
         guard !trimmed.isEmpty, trimmed.count <= 2_000,
               entries.contains(where: \.isStaged),
               !entries.contains(where: \.isConflicted) else {
             throw GitRepositoryError.invalidSelection
         }
-        // Hooks run as they do from the command line; a rejecting hook's message is shown as the error.
         do {
-            _ = try run(in: root, arguments: ["commit"] + (runsHooks ? [] : ["--no-verify"]) + ["-m", trimmed],
+            _ = try run(in: root, arguments: hookOptions(runsHooks) + ["commit", "-m", trimmed],
                         timeout: commitTimeout)
         } catch GitRepositoryError.timedOut {
             throw GitRepositoryError.commitTimedOut
