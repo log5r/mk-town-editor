@@ -57,6 +57,45 @@ final class ExternalDocumentConverterTests: XCTestCase {
             .contains { $0.hasPrefix(".mktown-output-") })
     }
 
+    func testConversionPreservesExternalChangesWithSameSizeAndModificationDate() async throws {
+        for options: Data.WritingOptions in [[], .atomic] {
+            let root = try makeRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let destination = root.appendingPathComponent("output.docx")
+            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            try Data("previous".utf8).write(to: destination)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+
+            let started = root.appendingPathComponent("started")
+            let resume = root.appendingPathComponent("resume")
+            let executable = try makeExecutable(in: root, body: """
+            while [ "$1" != "-o" ]; do shift || exit 1; done
+            printf converted > "$2"
+            \(ChildProcessFixture.publishPID(to: started))
+            while [ ! -f "\(resume.path)" ]; do sleep 0.02; done
+            """)
+            let worker = Task.detached {
+                try ExternalDocumentConverter.convert("source", documentURL: nil,
+                    destination: destination, format: .docx, dialect: .basic, executable: executable)
+            }
+            defer { worker.cancel() }
+            _ = try await ChildProcessFixture.waitForPID(at: started)
+            try Data("external".utf8).write(to: destination, options: options)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: destination.path)
+            try Data().write(to: resume)
+
+            do {
+                try await worker.value
+                XCTFail("Conversion overwrote an external change")
+            } catch {
+                XCTAssertEqual(error as? ExternalConversionError, .destinationChanged)
+            }
+            XCTAssertEqual(try Data(contentsOf: destination), Data("external".utf8))
+            XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path)
+                .contains { $0.hasPrefix(".mktown-output-") })
+        }
+    }
+
     func testFailureKeepsExistingDestinationAndReportsConverterMessage() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
