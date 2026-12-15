@@ -350,6 +350,11 @@ struct EditorWorkspace: View {
         !isReadOnly && !workspaceStore.isDocumentLocked(fileURL)
     }
 
+    // Sheet edits can carry UTF-16 offsets that change even when Swift considers the strings equal.
+    private func canApplyEdit(to source: String) -> Bool {
+        canEditDocument && MarkdownTextFormat.identicalText(document.text, source)
+    }
+
     // Read the live window state even when a sheet, async edit or undo retains this binding.
     private var editableDocument: Binding<MarkdownDocument> {
         Binding(get: { document }, set: { if canEditDocument { document = $0 } })
@@ -919,7 +924,7 @@ struct EditorWorkspace: View {
             if let fileURL {
                 CloudFileStatusSheet(fileURL: fileURL, source: $document.text,
                                      canEdit: { canEditDocument }) { selected, expected in
-                    guard canEditDocument, MarkdownTextFormat.identicalText(document.text, expected) else { return false }
+                    guard canApplyEdit(to: expected) else { return false }
                     if editorModel.hasActiveEditor {
                         let range = NSRange(location: 0, length: (expected as NSString).length)
                         return editorModel.applyRegexEdit(MarkdownEdit(range: range,
@@ -977,7 +982,7 @@ struct EditorWorkspace: View {
         }
         .sheet(isPresented: $showingRichImport) {
             RichTextImportSheet(currentText: $document.text) { imported, expected in
-                guard canEditDocument, document.text == expected else { return false }
+                guard canApplyEdit(to: expected) else { return false }
                 if editorModel.hasActiveEditor {
                     let range = NSRange(location: 0, length: (expected as NSString).length)
                     let edit = MarkdownEdit(range: range, replacement: imported,
@@ -1035,7 +1040,7 @@ struct EditorWorkspace: View {
             if let fileURL {
                 WorkspaceSnapshotHistorySheet(documentURL: fileURL,
                     currentText: $document.text, canRestore: canEditDocument) { restored, expected in
-                    guard canEditDocument, document.text == expected else { return false }
+                    guard canApplyEdit(to: expected) else { return false }
                     if editorModel.hasActiveEditor {
                         let range = NSRange(location: 0, length: (expected as NSString).length)
                         let edit = MarkdownEdit(range: range, replacement: restored,
@@ -1192,7 +1197,7 @@ struct EditorWorkspace: View {
                 WorkspaceWikiLinkSheet(index: workspaceStore.quickOpenIndex,
                     documentURL: fileURL, source: document.text,
                     selection: wikiSelection, onApply: { edit, expectedSource in
-                        guard canEditDocument, document.text == expectedSource else { return false }
+                        guard canApplyEdit(to: expectedSource) else { return false }
                         if editorModel.hasActiveEditor {
                             return editorModel.applyRegexEdit(edit, expectedSource: expectedSource)
                         }
@@ -1286,7 +1291,7 @@ struct EditorWorkspace: View {
                     source: document.text, headingLocation: headingLocation,
                     workspaceDocuments: workspaceStore.quickOpenIndex.rankedDocumentURLs,
                     onCreate: { plan, destination, expectedSource in
-                        guard canEditDocument, document.text == expectedSource else {
+                        guard canApplyEdit(to: expectedSource) else {
                             throw WorkspaceNoteOperationError.sourceChanged
                         }
                         return try WorkspaceNoteOperations.applySplit(plan,
@@ -1338,7 +1343,7 @@ struct EditorWorkspace: View {
         .sheet(isPresented: $showingFrontMatterProperties) {
             FrontMatterPropertiesSheet(source: document.text,
                 canEdit: canEditDocument) { edit, expectedSource in
-                    guard canEditDocument, document.text == expectedSource else { return false }
+                    guard canApplyEdit(to: expectedSource) else { return false }
                     if editorModel.hasActiveEditor {
                         return editorModel.applyRegexEdit(edit, expectedSource: expectedSource)
                     }
@@ -1356,7 +1361,7 @@ struct EditorWorkspace: View {
                                  if mode.wrappedValue == .preview { mode.wrappedValue = .editor }
                                  navigate(to: issue.range.location)
                              }, onReplace: { issue in
-                                 guard canEditDocument, document.text == terminologySource,
+                                 guard canApplyEdit(to: terminologySource),
                                        let edit = issue.replacement(in: terminologySource) else { return false }
                                  return editorModel.applyRegexEdit(edit, expectedSource: terminologySource)
                              })
@@ -1369,7 +1374,7 @@ struct EditorWorkspace: View {
         .sheet(isPresented: $showingAutoFormat) {
             MarkdownAutoFormatSheet(source: document.text,
                                     selectedRange: editorModel.selectedRange) { plan in
-                guard canEditDocument, document.text == plan.source else { return false }
+                guard canApplyEdit(to: plan.source) else { return false }
                 if editorModel.hasActiveEditor {
                     return editorModel.applyRegexEdit(plan.edit, expectedSource: plan.source)
                 }

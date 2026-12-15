@@ -664,6 +664,26 @@ final class MobileWorkspaceTests: XCTestCase {
         return (window, host)
     }
 
+    func testNormalizationOnlyReplacementSavesAndOutsideChangeReachesEditor() async throws {
+        let model = EditorBox()
+        model.text = "が"
+        var document = try MarkdownDocument(data: Data(model.text.utf8))
+        let (window, host) = try await showEditor(model)
+        defer { window.isHidden = true }
+        let editor = try XCTUnwrap(textViews(in: host.view).first)
+        let decomposed = "か\u{3099}"
+        editor.replace(try XCTUnwrap(editor.textRange(from: editor.beginningOfDocument,
+                                                      to: editor.endOfDocument)), withText: decomposed)
+        document.text = model.text
+        XCTAssertEqual(try document.encodedData(), Data(decomposed.utf8))
+
+        model.text = "が"
+        for _ in 0..<50 where !MarkdownTextFormat.identicalText(editor.text, model.text) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(Data(editor.text.utf8), Data("が".utf8))
+    }
+
     func testEditorBridgesFocusSelectionAndOutsideTextChanges() async throws {
         let model = EditorBox()
         let (window, host) = try await showEditor(model)

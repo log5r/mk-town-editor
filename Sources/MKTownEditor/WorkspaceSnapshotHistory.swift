@@ -388,7 +388,7 @@ enum WorkspaceSnapshotDiff {
     }
 
     private static func hunks(oldLines: [String], newLines: [String]) -> [WorkspaceSnapshotHunk] {
-        let difference = newLines.difference(from: oldLines)
+        let difference = newLines.difference(from: oldLines, by: MarkdownTextFormat.identicalText)
         guard !Task.isCancelled else { return [] }
         var removed = Set<Int>()
         var inserted = Set<Int>()
@@ -432,14 +432,18 @@ enum WorkspaceSnapshotDiff {
 }
 
 struct WorkspaceSnapshotHistorySheet: View {
+    private struct Comparison: Equatable {
+        let current: MarkdownSourceText
+        let snapshot: MarkdownSourceText
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var entries: [WorkspaceSnapshotEntry] = []
     @State private var selected: WorkspaceSnapshotEntry?
     @State private var selectedText: String?
     @State private var loadTask: Task<Void, Never>?
-    @State private var comparedText: String?
-    @State private var comparedSnapshot: String?
+    @State private var compared: Comparison?
     @State private var comparedRows: [WorkspaceSnapshotHunkRow] = []
     @State private var comparisonGeneration = 0
     @State private var comparisonTask: Task<Void, Never>?
@@ -454,12 +458,16 @@ struct WorkspaceSnapshotHistorySheet: View {
     let onApply: (String, String) -> Bool
     private let store = WorkspaceSnapshotStore.appSupport
 
+    private var comparison: Comparison? {
+        selectedText.map { Comparison(current: MarkdownSourceText(currentText), snapshot: MarkdownSourceText($0)) }
+    }
+
     private var rows: [WorkspaceSnapshotHunkRow] {
-        comparedText == currentText && comparedSnapshot == selectedText ? comparedRows : []
+        compared == comparison ? comparedRows : []
     }
 
     private var isComparing: Bool {
-        selectedText != nil && (comparedText != currentText || comparedSnapshot != selectedText)
+        selectedText != nil && compared != comparison
     }
 
     var body: some View {
@@ -497,7 +505,7 @@ struct WorkspaceSnapshotHistorySheet: View {
                             Text(selected.title).font(.subheadline.weight(.semibold))
                             Spacer()
                             Button("本文全体を復元") { apply(selectedText) }
-                                .disabled(!canRestore || selectedText == currentText || isWorking)
+                                .disabled(!canRestore || MarkdownTextFormat.identicalText(selectedText, currentText) || isWorking)
                         }
                         if isComparing {
                             ProgressView("差分を比較中")
@@ -552,8 +560,7 @@ struct WorkspaceSnapshotHistorySheet: View {
         } message: { _ in
             Text("このスナップショットの内容は完全に削除されます。この操作は取り消せません。")
         }
-        .onChange(of: currentText) { _, _ in compare() }
-        .onChange(of: selectedText) { _, _ in compare() }
+        .onChange(of: comparison) { _, _ in compare() }
         .onDisappear {
             comparisonTask?.cancel()
             loadTask?.cancel()
@@ -621,22 +628,19 @@ struct WorkspaceSnapshotHistorySheet: View {
         let generation = comparisonGeneration
         comparisonTask?.cancel()
         comparisonTask = nil
-        comparedText = nil
-        comparedSnapshot = nil
-        guard let selectedText else { comparedRows = []; return }
-        let current = currentText
+        compared = nil
+        guard let input = comparison else { comparedRows = []; return }
         comparisonTask = Task {
             // 入力が続く間は比較を始めず、置き換えられた比較は背景処理の前に取り消す。
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             let worker = Task.detached(priority: .userInitiated) {
-                WorkspaceSnapshotDiff.rows(snapshot: selectedText, current: current)
+                WorkspaceSnapshotDiff.rows(snapshot: input.snapshot.text, current: input.current.text)
             }
             let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled, generation == comparisonGeneration,
-                  currentText == current, self.selectedText == selectedText else { return }
+                  comparison == input else { return }
             comparedRows = result
-            comparedText = current
-            comparedSnapshot = selectedText
+            compared = input
         }
     }
 
