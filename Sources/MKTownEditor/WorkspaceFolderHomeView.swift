@@ -65,7 +65,10 @@ struct WorkspaceFolderHomeView: View {
         .sheet(item: $fileAction) { action in
             if let root = workspaceStore.rootURL {
                 WorkspaceFileOperationSheet(action: action, rootURL: root, currentDocumentURL: nil,
-                                            onComplete: { workspaceStore.refresh(force: true) },
+                                            onComplete: { failure in
+                                                workspaceStore.refresh(force: true)
+                                                if let failure { errorQueue.present(.snapshotMove(failure)) }
+                                            },
                                             onCreateDocument: { url in open(url) })
             }
         }

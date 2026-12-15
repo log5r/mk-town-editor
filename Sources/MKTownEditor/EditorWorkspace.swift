@@ -1067,8 +1067,9 @@ struct EditorWorkspace: View {
         .sheet(item: $fileAction) { action in
             if let root = workspaceStore.rootURL {
                 WorkspaceFileOperationSheet(action: action, rootURL: root,
-                                            currentDocumentURL: fileURL) {
+                                            currentDocumentURL: fileURL) { failure in
                     workspaceStore.refresh(force: true)
+                    if let failure { errorQueue.present(.snapshotMove(failure)) }
                 }
             }
         }
@@ -1576,7 +1577,11 @@ struct EditorWorkspace: View {
             switch (oldURL, newURL) {
             case let (oldURL?, newURL?):
                 settingsStore.moveDocumentState(from: oldURL, to: newURL)
-                WorkspaceSnapshotStore.appSupport.remapMovedDocument(from: oldURL, to: newURL)
+                let move = WorkspaceSnapshotStore.appSupport.remapMovedDocument(from: oldURL, to: newURL)
+                Task {
+                    do { try await move.value }
+                    catch { errorQueue.present(.snapshotMove(error.localizedDescription)) }
+                }
             case let (nil, newURL?):
                 if !settingsStore.hasDocumentState(for: newURL) {
                     settingsStore.setMode(unsavedMode, for: newURL)
@@ -3915,6 +3920,7 @@ enum WorkspacePresentedError: Identifiable, Equatable {
     case imageInsert(String)
     case encodingImport(String)
     case workspaceBookmark(String)
+    case snapshotMove(String)
 
     var id: String { title + "\u{1F}" + message }
 
@@ -3930,6 +3936,7 @@ enum WorkspacePresentedError: Identifiable, Equatable {
         case .workspaceOpen: String(localized: "ファイルを開けません")
         case .imageInsert: String(localized: "画像を挿入できません")
         case .encodingImport: String(localized: "文字コードの取り込みに失敗")
+        case .snapshotMove: String(localized: "移動は完了しましたが、スナップショット履歴を移行できませんでした")
         case .workspaceBookmark: String(localized: "フォルダを記憶できません")
         }
     }
@@ -3940,7 +3947,7 @@ enum WorkspacePresentedError: Identifiable, Equatable {
         case let .documentLink(message), let .htmlExport(message), let .pdfExport(message),
              let .print(message), let .richCopy(message), let .plainExport(message),
              let .workspaceOpen(message), let .imageInsert(message), let .encodingImport(message),
-             let .workspaceBookmark(message):
+             let .workspaceBookmark(message), let .snapshotMove(message):
             message
         }
     }

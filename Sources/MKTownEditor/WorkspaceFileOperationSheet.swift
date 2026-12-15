@@ -55,12 +55,12 @@ struct WorkspaceFileOperationSheet: View {
     let action: WorkspaceFileAction
     let rootURL: URL
     let currentDocumentURL: URL?
-    let onComplete: () -> Void
+    let onComplete: (String?) -> Void
     /// 作成したMarkdown書類を受け取る。書類のないフォルダのウインドウは、これで作った書類を開く。
     let onCreateDocument: ((URL) -> Void)?
 
     init(action: WorkspaceFileAction, rootURL: URL, currentDocumentURL: URL?,
-         onComplete: @escaping () -> Void, onCreateDocument: ((URL) -> Void)? = nil) {
+         onComplete: @escaping (String?) -> Void, onCreateDocument: ((URL) -> Void)? = nil) {
         self.action = action
         self.rootURL = rootURL
         self.currentDocumentURL = currentDocumentURL
@@ -279,6 +279,7 @@ struct WorkspaceFileOperationSheet: View {
         isWorking = true
         operationTask = Task {
             var appliedMove = false
+            var historyFailure: String?
             do {
                 let worker = Task.detached(priority: .userInitiated) { () throws -> URL? in
                     switch action {
@@ -317,18 +318,21 @@ struct WorkspaceFileOperationSheet: View {
                     if let movePlan {
                         WorkspaceNamedLayoutStore().remapDocuments(from: source,
                             to: movePlan.destinationURL, root: root)
-                        // 移動は完了しているので、履歴を移せなくても操作は失敗扱いにしない。
-                        // 移せなかった履歴は、書類が見つからないスナップショットとして整理できる。
-                        try? await Task.detached(priority: .userInitiated) {
-                            try WorkspaceSnapshotStore.appSupport.remap(from: movePlan.sourceURL,
-                                                                        to: movePlan.destinationURL)
-                        }.value
+                        // 書類の移動は完了しているので、履歴の失敗でロールバックしない。
+                        do {
+                            try await Task.detached(priority: .userInitiated) {
+                                try WorkspaceSnapshotStore.appSupport.remap(from: movePlan.sourceURL,
+                                                                            to: movePlan.destinationURL)
+                            }.value
+                        } catch {
+                            historyFailure = error.localizedDescription
+                        }
                     }
                 case let .trash(source): workspaceStore.removePins(under: source)
                 case .createDocument, .createFolder: break
                 }
                 dismiss()
-                onComplete()
+                onComplete(historyFailure)
                 if let createdDocument { onCreateDocument?(createdDocument) }
             } catch {
                 // A stop requested by the user is not an error to display. Restored

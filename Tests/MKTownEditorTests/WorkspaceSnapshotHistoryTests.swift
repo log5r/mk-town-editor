@@ -68,7 +68,7 @@ final class WorkspaceSnapshotHistoryTests: XCTestCase {
             throw XCTSkip("The temporary volume is case-sensitive")
         }
 
-        await store.remapMovedDocument(from: old, to: new).value
+        try await store.remapMovedDocument(from: old, to: new).value
 
         XCTAssertEqual(try store.entries(for: new), [entry])
         XCTAssertEqual(try historyFolders(in: store).count, 1)
@@ -160,12 +160,12 @@ final class WorkspaceSnapshotHistoryTests: XCTestCase {
 
         // 別名で保存した場合は元の書類が残るので、履歴は元の書類に残す。
         try FileManager.default.copyItem(at: original, to: copy)
-        await store.remapMovedDocument(from: original, to: copy).value
+        try await store.remapMovedDocument(from: original, to: copy).value
         XCTAssertEqual(try store.entries(for: original), [entry])
         XCTAssertEqual(try store.entries(for: copy), [])
 
         try FileManager.default.moveItem(at: original, to: renamed)
-        await store.remapMovedDocument(from: original, to: renamed).value
+        try await store.remapMovedDocument(from: original, to: renamed).value
         XCTAssertEqual(try store.entries(for: renamed), [entry])
         XCTAssertEqual(try store.entries(for: original), [])
     }
@@ -188,6 +188,70 @@ final class WorkspaceSnapshotHistoryTests: XCTestCase {
         XCTAssertEqual(try store.text(for: later, documentURL: new), "later")
         XCTAssertEqual(try store.text(for: earlier, documentURL: new), "earlier")
         XCTAssertEqual(try historyFolders(in: store).count, 1)
+    }
+
+    func testMergeSkipsOnlyMissingSourceContent() throws {
+        let (root, store) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("old.md")
+        let new = root.appendingPathComponent("new.md")
+        let valid = try store.save("valid", title: "", for: old)
+        let missing = try store.save("missing", title: "", for: old)
+        let folder = try XCTUnwrap(historyFolders(in: store).first)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(missing.id.uuidString + ".md"))
+        let existing = try store.save("existing", title: "", for: new)
+
+        try store.remap(from: old, to: new)
+
+        XCTAssertEqual(try store.entries(for: new).count, 2)
+        XCTAssertEqual(try store.text(for: valid, documentURL: new), "valid")
+        XCTAssertEqual(try store.text(for: existing, documentURL: new), "existing")
+        XCTAssertEqual(try historyFolders(in: store).count, 1)
+    }
+
+    func testMergePreservesBothHistoriesOnContentAndIndexWriteFailure() async throws {
+        let (root, store) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("old.md")
+        let new = root.appendingPathComponent("new.md")
+        let earlier = try store.save("earlier", title: "", for: new)
+        let first = try store.save("first", title: "", for: old)
+        let second = try store.save("second", title: "", for: old)
+        try Data("document".utf8).write(to: new)
+
+        // 新しい順にコピーするので、最初の本文を保存した後と索引の確定時に失敗させる。
+        for filename in [first.id.uuidString + ".md", "index.json"] {
+            var failing = store
+            failing.writeAtomically = { data, url in
+                if url.lastPathComponent == filename { throw CocoaError(.fileWriteOutOfSpace) }
+                try store.writeAtomically(data, url)
+            }
+            do {
+                try await failing.remapMovedDocument(from: old, to: new).value
+                XCTFail("Expected a migration error")
+            } catch {
+                XCTAssertEqual((error as? CocoaError)?.code, .fileWriteOutOfSpace)
+            }
+            XCTAssertEqual(try store.text(for: first, documentURL: old), "first")
+            XCTAssertEqual(try store.text(for: second, documentURL: old), "second")
+            XCTAssertEqual(try store.entries(for: new), [earlier])
+            XCTAssertEqual(try store.text(for: earlier, documentURL: new), "earlier")
+        }
+
+        // 索引の確定直後に終了して旧フォルダが残った場合も再試行できる。
+        let original = try XCTUnwrap(historyFolders(in: store).first {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent(first.id.uuidString + ".md").path)
+        })
+        let backup = root.appendingPathComponent("backup")
+        try FileManager.default.copyItem(at: original, to: backup)
+        try store.remap(from: old, to: new)
+        try FileManager.default.moveItem(at: backup, to: original)
+        try store.remap(from: old, to: new)
+        XCTAssertEqual(try store.entries(for: new).count, 3)
+        XCTAssertEqual(try store.text(for: first, documentURL: new), "first")
+        XCTAssertEqual(try store.text(for: second, documentURL: new), "second")
+        XCTAssertEqual(try store.text(for: earlier, documentURL: new), "earlier")
+        XCTAssertEqual(try store.entries(for: old), [])
     }
 
     func testLegacyIndexIsReadAndUpgradedWhenHistoryOpens() throws {

@@ -39,6 +39,9 @@ private struct WorkspaceSnapshotIndex: Codable {
 
 struct WorkspaceSnapshotStore: Sendable {
     let directory: URL
+    var writeAtomically: @Sendable (Data, URL) throws -> Void = { data, url in
+        try data.write(to: url, options: .atomic)
+    }
 
     /// 保存・削除・付け替えは読み込みから書き込みまでを排他する。ワークスペースのシートと
     /// 書類ウインドウが同じ移動を同時に付け替えると、統合した索引を互いに上書きするため。
@@ -89,7 +92,7 @@ struct WorkspaceSnapshotStore: Sendable {
             let entry = WorkspaceSnapshotEntry(id: UUID(), createdAt: now,
                                                title: title.trimmingCharacters(in: .whitespacesAndNewlines))
             let content = contentURL(for: entry, in: folder)
-            try Data(text.utf8).write(to: content, options: .atomic)
+            try writeAtomically(Data(text.utf8), content)
             do {
                 var index = try index(in: folder)
                 index.documentPath = path
@@ -200,17 +203,20 @@ struct WorkspaceSnapshotStore: Sendable {
     /// 書類ウインドウで改名・移動した書類の履歴を背景で移す。旧パスに書類が残る場合
     /// （別名で保存した場合など）は、元の書類の履歴として残す。
     @discardableResult
-    func remapMovedDocument(from source: URL, to destination: URL) -> Task<Void, Never> {
-        let (finished, continuation) = AsyncStream<Void>.makeStream()
+    func remapMovedDocument(from source: URL, to destination: URL) -> Task<Void, Error> {
+        let (finished, continuation) = AsyncThrowingStream<Void, Error>.makeStream()
         Self.moveQueue.async {
-            defer { continuation.finish() }
             // 大文字小文字を区別しないボリュームでは、大文字小文字だけの改名で旧パスも存在する。
-            guard !FileManager.default.fileExists(atPath: source.path) ||
-                    Self.sameFile(source, destination) else { return }
-            // 移せなかった履歴は、書類が見つからないスナップショットとして整理画面に表示される。
-            try? remap(from: source, to: destination)
+            do {
+                if !FileManager.default.fileExists(atPath: source.path) || Self.sameFile(source, destination) {
+                    try remap(from: source, to: destination)
+                }
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
         }
-        return Task { for await _ in finished {} }
+        return Task { for try await _ in finished {} }
     }
 
     private static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
@@ -269,25 +275,32 @@ struct WorkspaceSnapshotStore: Sendable {
             return
         }
         // 移動先のパスにも履歴がある（以前に同じ名前の書類があった）場合は、両方を残して統合する。
-        var source = try index(in: old)
+        let source = try index(in: old)
         var target = try index(in: new)
         target.documentPath = documentPath
-        for entry in source.entries {
-            do {
-                try manager.moveItem(at: contentURL(for: entry, in: old),
-                                     to: contentURL(for: entry, in: new))
+        var ids = Set(target.entries.map(\.id))
+        var copied: [URL] = []
+        do {
+            for entry in source.entries where ids.insert(entry.id).inserted {
+                // 索引の確定までは元の本文を残す。中断後に残った未登録の本文も置き換える。
+                let data: Data
+                do {
+                    data = try Data(contentsOf: contentURL(for: entry, in: old))
+                } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                    // 元から本文を失っている項目だけを飛ばし、ほかの履歴は移す。
+                    continue
+                }
+                let destination = contentURL(for: entry, in: new)
+                try writeAtomically(data, destination)
+                copied.append(destination)
                 target.entries.append(entry)
-            } catch let error as CocoaError where error.code == .fileNoSuchFile {
-                // 内容ファイルを失った項目は移さない。
-            } catch {
-                // 移せた項目だけを移動先に記録し、残りは元の場所に残す。
-                try? write(target, to: new)
-                try? write(source, to: old)
-                throw error
             }
-            source.entries.removeAll { $0.id == entry.id }
+            try write(target, to: new)
+        } catch {
+            for url in copied { try? manager.removeItem(at: url) }
+            throw error
         }
-        try write(target, to: new)
+        // 索引の確定後に旧フォルダの削除だけ失敗しても、再試行時は登録済みの UUID を飛ばす。
         try manager.removeItem(at: old)
     }
 
@@ -307,7 +320,7 @@ struct WorkspaceSnapshotStore: Sendable {
     }
 
     private func write(_ index: WorkspaceSnapshotIndex, to folder: URL) throws {
-        try JSONEncoder().encode(index).write(to: indexURL(in: folder), options: .atomic)
+        try writeAtomically(JSONEncoder().encode(index), indexURL(in: folder))
     }
 
     private func indexURL(in folder: URL) -> URL {
