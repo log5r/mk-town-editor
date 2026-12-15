@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -137,10 +138,41 @@ struct ExternalDocumentConverter: Sendable {
         }
     }
 
-    private static func fingerprint(_ url: URL) throws -> String? {
+    private struct DestinationFingerprint: Equatable {
+        let fileID: UInt64?
+        let size: Int?
+        let modified: Date?
+        let generation: Data?
+        let digest: SHA256.Digest?
+    }
+
+    private static func fingerprint(_ url: URL) throws -> DestinationFingerprint? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-        return "\(values.fileSize ?? -1):\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        let values = try fresh.resourceValues(forKeys: [
+            .fileIdentifierKey, .fileSizeKey, .contentModificationDateKey,
+            .generationIdentifierKey, .isRegularFileKey
+        ])
+        guard values.isRegularFile == true else { throw ExternalConversionError.destinationChanged }
+        let generation = (values.generationIdentifier as? NSData).map { Data(referencing: $0) }
+        // Volumes without a reliable file identity and generation need a content comparison.
+        let needsDigest = generation == nil || values.fileIdentifier == nil
+        let digest = needsDigest ? try contentDigest(url) : nil
+        return DestinationFingerprint(fileID: values.fileIdentifier, size: values.fileSize,
+                                      modified: values.contentModificationDate,
+                                      generation: generation, digest: digest)
+    }
+
+    private static func contentDigest(_ url: URL) throws -> SHA256.Digest {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let chunk = try file.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+            if Task<Never, Never>.isCancelled { throw ExternalConversionError.cancelled }
+            hash.update(data: chunk)
+        }
+        return hash.finalize()
     }
 }
 
