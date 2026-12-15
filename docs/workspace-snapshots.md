@@ -40,6 +40,14 @@
 
 ゴミ箱へ移動した書類の履歴は削除しない。「元に戻す」で書類を戻すと、履歴も再び表示される。
 
+### 既存の履歴との統合に失敗した場合（Issue #180）
+
+以前は本文を移してから移動先の索引を保存していた。保存に失敗すると、元の索引が指す本文は既に移動しており、移動先の索引にも項目がないため、どちらからも復元できなかった。
+
+統合時は本文を1件ずつコピーし、移動先の索引をアトミックに書き換えてから元のフォルダを削除する。本文や索引の保存に失敗したら、今回コピーしたファイルの削除を試み、元の履歴と移動先の既存履歴を残す。再試行時は移動先の索引にない本文を上書きし、登録済みの UUID は追加しない。これにより、索引の保存直前と直後のどちらで中断しても重複しない。
+
+書類の移動は取り消さず、ワークスペースと書類ウインドウのどちらでも、移動の完了と履歴の移行失敗を併せて通知する。
+
 ### 書類が見つからない履歴の整理
 
 履歴シートの「書類が見つからないスナップショットを整理…」で、元の書類が存在しない履歴を一覧して削除できる（`WorkspaceSnapshotCleanupSheet`）。一覧は `orphans()` が保存先のフォルダをすべて読んで作る。履歴シートを開くたびに全フォルダを読むのを避けるため、一覧は整理シートを開いたときにだけ作る。
@@ -55,6 +63,7 @@
 - `testHistoryFollowsRenamedDocumentAndLeavesNoOldFolder`: `/private` を前置したパスで保存した書類を改名しても、新しいパスで履歴と本文を読め、旧フォルダが残らない。存在しないパスを親フォルダから解決しない実装では失敗する。
 - `testFolderMoveRemapsDescendantsIncludingLegacyIndexes`: フォルダの移動で、配下の書類・削除済みの書類・以前の形式の索引の履歴が移り、同じ接頭辞を持つフォルダ外の書類の履歴は動かない。
 - `testDocumentWindowMoveRemapsOnlyWhenOldDocumentIsGone`: 別名で保存した場合は履歴を移さず、改名した場合は移す。
+- `testMergePreservesBothHistoriesOnContentAndIndexWriteFailure` では、本文と索引の書き込みでそれぞれ容量不足を再現し、失敗後に両方の本文を読めることと、旧フォルダが残った状態で再試行しても項目が重複しないことを確認する。
 - `testRemapMergesWithHistoryAlreadyAtDestination`: 移動先の既存の履歴と統合する。
 - `testLegacyIndexIsReadAndUpgradedWhenHistoryOpens`: 以前の形式の索引を読め、パスを記録すると書類のある履歴として扱われる。
 - `testOrphansListMissingDocumentsAndDeletionSkipsRestoredOnes`: 書類が見つからない履歴の一覧と削除、一覧の作成後に書類が戻った場合に削除しないこと。
