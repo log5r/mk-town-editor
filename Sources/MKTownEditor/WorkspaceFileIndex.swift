@@ -26,8 +26,9 @@ struct WorkspaceNode: Identifiable, Sendable, Equatable {
 struct WorkspaceScanResult: Sendable {
     let nodes: [WorkspaceNode]
     let isTruncated: Bool
-    /// 列挙できなかったサブフォルダの数。これらは空のフォルダとして一覧に残る。
-    let skippedDirectories: Int
+    /// 列挙できなかったサブフォルダ。これらは空のフォルダとして一覧に残る。
+    let skippedDirectoryURLs: Set<URL>
+    var skippedDirectories: Int { skippedDirectoryURLs.count }
 }
 
 /// ワークスペースのルート自体を列挙できなかったときのエラー。
@@ -98,7 +99,7 @@ enum WorkspaceFileIndex {
         throws(WorkspaceRootUnavailableError) -> WorkspaceScanResult {
         var visited = 0
         var truncated = false
-        var skipped = 0
+        var skipped = Set<URL>()
         let manager = FileManager.default
 
         func contents(of directory: URL) throws -> [URL] {
@@ -111,7 +112,7 @@ enum WorkspaceFileIndex {
 
         func descend(_ directory: URL, depth: Int) -> [WorkspaceNode] {
             guard depth < maximumDepth else { truncated = true; return [] }
-            guard let urls = try? contents(of: directory) else { skipped += 1; return [] }
+            guard let urls = try? contents(of: directory) else { skipped.insert(directory); return [] }
             return nodes(for: urls, depth: depth)
         }
 
@@ -144,7 +145,7 @@ enum WorkspaceFileIndex {
         do { rootContents = try contents(of: root) }
         catch { throw WorkspaceRootUnavailableError(rootURL: root, underlying: error) }
         return WorkspaceScanResult(nodes: nodes(for: rootContents, depth: 0), isTruncated: truncated,
-                                   skippedDirectories: skipped)
+                                   skippedDirectoryURLs: skipped)
     }
 }
 

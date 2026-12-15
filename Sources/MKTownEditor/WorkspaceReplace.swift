@@ -34,6 +34,7 @@ struct WorkspaceReplacePreview: Sendable {
 struct WorkspaceReplacePlan: Sendable {
     let changes: [WorkspaceReplaceChange]
     var skippedDocuments: [URL] = []
+    var skippedDirectories = 0
     var isTruncated = false
 
     var matchCount: Int { changes.reduce(0) { $0 + $1.matches.count } }
@@ -112,6 +113,7 @@ enum WorkspaceReplace {
                                           originalData: data, updatedData: try document.encodedData(for: url),
                                           matches: entries, previews: previews)
         }
-        return WorkspaceReplacePlan(changes: changes, skippedDocuments: report.skippedDocuments, isTruncated: report.isTruncated)
+        return WorkspaceReplacePlan(changes: changes, skippedDocuments: report.skippedDocuments,
+            skippedDirectories: report.skippedDirectories, isTruncated: report.isTruncated)
     }
 }

@@ -118,6 +118,9 @@ struct WorkspaceFileOperationSheet: View {
                     Text("リンク確認から除外: \(plan.skippedDocuments.count)件")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if !plan.skippedDirectoryURLs.isEmpty {
+                    Text("読み込めなかったフォルダが\(plan.skippedDirectoryURLs.count)件あります。中のリンクは確認できません。")
+                }
                 if plan.isTruncated { Text("ファイル一覧が上限を超えたため、確認結果は一部のみです。") }
                 if plan.changes.contains(where: { $0.updatedOpenText != nil && $0.linkCount > 0 }) {
                     Text("開いている参照元書類の未保存内容も、リンク更新と一緒に保存されます。")
@@ -206,7 +209,8 @@ struct WorkspaceFileOperationSheet: View {
 
     /// A plan with nothing to review is applied without a second confirmation.
     static func appliesWithoutReview(_ plan: WorkspaceMovePlan) -> Bool {
-        plan.changedLinks == 0 && plan.skippedDocuments.isEmpty && !plan.isTruncated &&
+        plan.changedLinks == 0 && plan.skippedDocuments.isEmpty && plan.skippedDirectoryURLs.isEmpty &&
+            !plan.isTruncated &&
             !plan.changes.contains { $0.updatedOpenText != nil && $0.linkCount > 0 }
     }
 

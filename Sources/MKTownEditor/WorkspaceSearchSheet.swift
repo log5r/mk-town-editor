@@ -16,6 +16,7 @@ struct WorkspaceSearchSheet: View {
     @State private var searchTask: Task<WorkspaceSearchReport, Error>?
     @State private var searchGeneration = 0
     @State private var skippedCount = 0
+    @State private var skippedDirectories = 0
     @State private var isTruncated = false
 
     let onOpen: (WorkspaceSearchResult) -> Void
@@ -43,6 +44,7 @@ struct WorkspaceSearchSheet: View {
                 .foregroundStyle(.secondary)
             if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
             if skippedCount > 0 { Text("読み込めなかった書類: \(skippedCount)件") }
+            if skippedDirectories > 0 { Text("読み込めなかったフォルダ: \(skippedDirectories)件") }
             if isTruncated { Text("確認結果は一部のみです。対象を絞って再実行してください。") }
             // The query field accepts newlines, so ↑↓ stay in it; Tab moves to the results (#60).
             List(results, selection: $selectedResultID) { result in
@@ -85,6 +87,9 @@ struct WorkspaceSearchSheet: View {
         searchGeneration += 1
         let generation = searchGeneration
         results = []
+        skippedCount = 0
+        skippedDirectories = 0
+        isTruncated = false
         errorMessage = nil
         isSearching = true
         let options = WorkspaceSearchOptions(query: query,
@@ -100,6 +105,7 @@ struct WorkspaceSearchSheet: View {
                 guard generation == searchGeneration else { return }
                 results = found.results
                 skippedCount = found.skippedDocuments.count
+                skippedDirectories = found.skippedDirectories
                 isTruncated = found.isTruncated
             } catch is CancellationError {
                 // The user cancelled this search.

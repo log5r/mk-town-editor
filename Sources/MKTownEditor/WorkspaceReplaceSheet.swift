@@ -50,6 +50,7 @@ struct WorkspaceReplaceSheet: View {
                 .foregroundStyle(.secondary)
             if let plan {
                 if !plan.skippedDocuments.isEmpty { Text("読み込めなかった書類: \(plan.skippedDocuments.count)件") }
+                if plan.skippedDirectories > 0 { Text("読み込めなかったフォルダ: \(plan.skippedDirectories)件") }
                 if plan.isTruncated { Text("確認結果は一部のみです。対象を絞って再実行してください。") }
                 Text("\(plan.changes.count)ファイル / \(plan.matchCount)箇所。変更するファイルを選んでください。")
                 List(plan.changes, id: \.url) { change in

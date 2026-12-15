@@ -3,6 +3,77 @@ import XCTest
 @testable import MKTownEditor
 
 final class WorkspaceFileOperationsTests: XCTestCase {
+    @MainActor
+    func testUnreadableReferenceFolderRequiresReviewUntilRescan() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let notes = root.appendingPathComponent("notes")
+        let assets = root.appendingPathComponent("assets")
+        defer {
+            try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: notes.path)
+            try? manager.removeItem(at: root)
+        }
+        try manager.createDirectory(at: notes, withIntermediateDirectories: true)
+        try manager.createDirectory(at: assets, withIntermediateDirectories: true)
+        let image = assets.appendingPathComponent("photo.png")
+        let destination = assets.appendingPathComponent("new.png")
+        try Data().write(to: image)
+        try Data().write(to: assets.appendingPathComponent("unused.png"))
+        try "![needle](../assets/photo.png)".write(to: notes.appendingPathComponent("ref.md"),
+                                                   atomically: true, encoding: .utf8)
+        try "needle".write(to: root.appendingPathComponent("visible.md"), atomically: true, encoding: .utf8)
+        let options = WorkspaceSearchOptions(query: "needle")
+        try manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: notes.path)
+        let audit = try await WorkspaceAttachmentAudit.scan(root: root)
+        XCTAssertEqual(audit.skippedDirectories, 1)
+        XCTAssertTrue(audit.unused.isEmpty)
+        let plan = try WorkspaceFileOperations.planMove(source: image, destination: destination, root: root)
+        XCTAssertEqual(plan.changedLinks, 0)
+        XCTAssertFalse(WorkspaceFileOperationSheet.appliesWithoutReview(plan))
+        try plan.validateCurrentState()
+        let report = try WorkspaceSearch.report(root: root, options: options, maximumResults: 1)
+        XCTAssertTrue(report.isTruncated)
+        XCTAssertEqual(report.skippedDirectories, 1)
+        let replacement = try WorkspaceReplace.plan(root: root, options: options, replacement: "new")
+        XCTAssertEqual(replacement.skippedDirectories, 1)
+        XCTAssertEqual(replacement.changes.count, 1)
+
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: notes.path)
+        XCTAssertThrowsError(try plan.apply())
+        let refreshed = try await WorkspaceAttachmentAudit.scan(root: root)
+        XCTAssertTrue(refreshed.isComplete)
+        XCTAssertEqual(refreshed.used.map(\.url.lastPathComponent), ["photo.png"])
+        XCTAssertEqual(refreshed.unused.map(\.url.lastPathComponent), ["unused.png"])
+        let updated = try WorkspaceFileOperations.planMove(source: image, destination: destination, root: root)
+        XCTAssertEqual(updated.changedLinks, 1)
+        XCTAssertTrue(updated.skippedDirectoryURLs.isEmpty)
+        let complete = try WorkspaceReplace.plan(root: root, options: options, replacement: "new")
+        XCTAssertEqual(complete.skippedDirectories, 0)
+        XCTAssertEqual(complete.changes.count, 2)
+    }
+
+    func testMoveRejectsNewlyUnreadableEmptyFolder() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("empty")
+        defer {
+            try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? manager.removeItem(at: root)
+        }
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent("source.md")
+        try Data().write(to: source)
+        let plan = try WorkspaceFileOperations.planMove(source: source,
+            destination: root.appendingPathComponent("new.md"), root: root)
+        try manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        XCTAssertThrowsError(try plan.apply()) { error in
+            guard case .workspaceChanged? = error as? WorkspaceFileOperationError else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertTrue(manager.fileExists(atPath: source.path))
+    }
+
     func testMovePlanningRejectsIndexWithReferencesBeyondEntryLimit() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

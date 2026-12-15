@@ -119,6 +119,7 @@ struct WorkspaceSearchScopeIndex {
 struct WorkspaceSearchReport: Sendable {
     let results: [WorkspaceSearchResult]
     let skippedDocuments: [URL]
+    let skippedDirectories: Int
     let isTruncated: Bool
 }
 
@@ -131,7 +132,7 @@ enum WorkspaceSearch {
     static func report(root: URL, options: WorkspaceSearchOptions,
                        maximumResults: Int = 2_000,
                        candidates: [MarkdownTextEncoding] = MarkdownEncodingPreferences.candidates()) throws -> WorkspaceSearchReport {
-        guard !options.query.isEmpty else { return WorkspaceSearchReport(results: [], skippedDocuments: [], isTruncated: false) }
+        guard !options.query.isEmpty else { return WorkspaceSearchReport(results: [], skippedDocuments: [], skippedDirectories: 0, isTruncated: false) }
         let scan = try WorkspaceFileIndex.scan(root: root)
         var skipped: [URL] = []
         var results: [WorkspaceSearchResult] = []
@@ -172,11 +173,13 @@ enum WorkspaceSearch {
                                                       line: line, sourceRange: found,
                                                       excerpt: String(excerpt.prefix(240))))
                 if results.count >= maximumResults {
-                    return WorkspaceSearchReport(results: results, skippedDocuments: skipped, isTruncated: true)
+                    return WorkspaceSearchReport(results: results, skippedDocuments: skipped,
+                        skippedDirectories: scan.skippedDirectories, isTruncated: true)
                 }
             }
         }
-        return WorkspaceSearchReport(results: results, skippedDocuments: skipped, isTruncated: scan.isTruncated)
+        return WorkspaceSearchReport(results: results, skippedDocuments: skipped,
+            skippedDirectories: scan.skippedDirectories, isTruncated: scan.isTruncated)
     }
 
     private static func documentURLs(in nodes: [WorkspaceNode]) -> [URL] {

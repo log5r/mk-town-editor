@@ -24,15 +24,18 @@ struct WorkspaceAttachmentAuditSheet: View {
                     description: Text(errorMessage))
             } else if let result {
                 if !result.skippedDocuments.isEmpty { Text("読み込めなかった書類: \(result.skippedDocuments.count)件") }
-                if result.isTruncated || !result.skippedDocuments.isEmpty {
+                if result.skippedDirectories > 0 { Text("読み込めなかったフォルダ: \(result.skippedDirectories)件") }
+                if !result.isComplete {
                     Text("確認が一部のみのため、未使用の候補は表示しません。")
                 }
                 List {
                     Section("欠落している添付（\(result.missing.count)）") {
                         ForEach(result.missing) { entry in entryRow(entry) }
                     }
-                    Section("未使用の候補（\(result.unused.count)）") {
-                        ForEach(result.unused) { entry in entryRow(entry) }
+                    if result.isComplete {
+                        Section("未使用の候補（\(result.unused.count)）") {
+                            ForEach(result.unused) { entry in entryRow(entry) }
+                        }
                     }
                     Section("参照されている添付（\(result.used.count)）") {
                         ForEach(result.used) { entry in entryRow(entry) }
