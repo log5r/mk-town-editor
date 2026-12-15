@@ -3,6 +3,24 @@ import XCTest
 @testable import MKTownEditor
 
 final class WorkspaceSnapshotHistoryTests: XCTestCase {
+    func testNormalizationOnlyDifferenceRestoresOriginalBytes() throws {
+        let (root, store) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("draft.md")
+        let original = "A\nか\u{3099}\nB"
+        let entry = try store.save(original, title: "NFD", for: url)
+        let snapshot = try store.text(for: entry, documentURL: url)
+        var document = try MarkdownDocument(data: Data("A\nが\nB".utf8))
+        let rows = WorkspaceSnapshotDiff.rows(snapshot: snapshot, current: document.text)
+        XCTAssertEqual(rows.map(\.hunk), [WorkspaceSnapshotHunk(snapshotRange: 1..<2, currentRange: 1..<2)])
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertEqual(Data(row.snapshotExcerpt.utf8), Data("か\u{3099}".utf8))
+        XCTAssertEqual(Data(row.currentExcerpt.utf8), Data("が".utf8))
+        document.text = WorkspaceSnapshotDiff.restoring(row.hunk, snapshot: snapshot, current: document.text)
+        XCTAssertEqual(try document.encodedData(), Data(original.utf8))
+        XCTAssertTrue(WorkspaceSnapshotDiff.rows(snapshot: snapshot, current: document.text).isEmpty)
+    }
+
     func testExplicitSnapshotsRemainSeparateForDifferentDocuments() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("snapshot-tests-\(UUID().uuidString)", isDirectory: true)

@@ -8,6 +8,23 @@ import XCTest
 
 @MainActor
 final class MobilePreviewStoreTests: XCTestCase {
+    func testNormalizationOnlyChangePublishesNewPreview() async {
+        let first = expectation(description: "composed")
+        let second = expectation(description: "decomposed")
+        let store = MobilePreviewStore(debounce: .zero)
+        let subscription = store.$preview.dropFirst().sink { preview in
+            guard let block = preview.blocks.first else { return }
+            let bytes = Data(String(block.text.characters).utf8)
+            if bytes == Data("が".utf8) { first.fulfill() }
+            if bytes == Data("か\u{3099}".utf8) { second.fulfill() }
+        }
+        store.update(source: "が")
+        await fulfillment(of: [first], timeout: 2)
+        store.update(source: "か\u{3099}")
+        await fulfillment(of: [second], timeout: 2)
+        withExtendedLifetime(subscription) {}
+    }
+
     func testFrontMatterAndBodyPublishTogetherAndClearWhenRemoved() async {
         let first = expectation(description: "metadata and first body published")
         let second = expectation(description: "body without metadata published")

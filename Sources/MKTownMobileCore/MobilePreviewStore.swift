@@ -29,7 +29,7 @@ final class MobilePreviewStore: ObservableObject {
     }
 
     func update(source: String) {
-        guard requestedSource != source else { return }
+        guard requestedSource?.utf8.elementsEqual(source.utf8) != true else { return }
         generation += 1
         requestedSource = source
         pending = nil

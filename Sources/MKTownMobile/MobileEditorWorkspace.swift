@@ -90,7 +90,9 @@ struct MobileEditorWorkspace: View {
             }
         }
         .onAppear { previewStore.update(source: document.text) }
-        .onChange(of: document.text) { _, source in previewStore.update(source: source) }
+        .onChange(of: MarkdownSourceText(document.text)) { _, source in
+            previewStore.update(source: source.text)
+        }
         .onDisappear { previewStore.cancel() }
         .sheet(isPresented: $showingSettings) {
             MobilePreferencesView(editorFont: $editorFont, preservesSoftLineBreaks: $preservesSoftLineBreaks,
