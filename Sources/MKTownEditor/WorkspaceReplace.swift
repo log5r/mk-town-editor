@@ -1,15 +1,21 @@
 import Foundation
 
 enum WorkspaceReplaceError: LocalizedError {
-    case noMatches
-    case tooManyMatches
+    case noMatches(skippedDirectories: Int)
+    case tooManyMatches(skippedDirectories: Int)
     case documentChanged(URL)
     case documentOpen(URL)
 
     var errorDescription: String? {
-        switch self {
-        case .noMatches: String(localized: "置換対象がありません。")
-        case .tooManyMatches: String(localized: "一致が10,000件を超えました。対象パターンを絞ってください。")
+        func withSkippedFolders(_ message: String, _ count: Int) -> String {
+            guard count > 0 else { return message }
+            return message + "\n" + String(localized: "読み込めなかったフォルダ: \(count)件")
+        }
+        return switch self {
+        case let .noMatches(count):
+            withSkippedFolders(String(localized: "置換対象がありません。"), count)
+        case let .tooManyMatches(count):
+            withSkippedFolders(String(localized: "一致が10,000件を超えました。対象パターンを絞ってください。"), count)
         case let .documentChanged(url): String(localized: "確認後に書類が変更されました: \(url.lastPathComponent)")
         case let .documentOpen(url): String(localized: "書類が開いています。保存して閉じてから置換してください: \(url.lastPathComponent)")
         }
@@ -47,7 +53,7 @@ struct WorkspaceReplacePlan: Sendable {
         let selected = changes.filter {
             selectedPaths.contains($0.url.resolvingSymlinksInPath().standardizedFileURL.path)
         }
-        guard !selected.isEmpty else { throw WorkspaceReplaceError.noMatches }
+        guard !selected.isEmpty else { throw WorkspaceReplaceError.noMatches(skippedDirectories: skippedDirectories) }
         let openPaths = Set(openDocuments.map {
             $0.resolvingSymlinksInPath().standardizedFileURL.path
         })
@@ -79,8 +85,8 @@ enum WorkspaceReplace {
         let report = try WorkspaceSearch.report(root: root, options: options,
                                                  maximumResults: 10_001, candidates: candidates)
         let matches = report.results
-        guard !matches.isEmpty else { throw WorkspaceReplaceError.noMatches }
-        guard matches.count <= 10_000 else { throw WorkspaceReplaceError.tooManyMatches }
+        guard !matches.isEmpty else { throw WorkspaceReplaceError.noMatches(skippedDirectories: report.skippedDirectories) }
+        guard matches.count <= 10_000 else { throw WorkspaceReplaceError.tooManyMatches(skippedDirectories: report.skippedDirectories) }
         let grouped = Dictionary(grouping: matches, by: \.url)
         let changes = try grouped.keys.sorted { $0.path < $1.path }.map { url in
             try Task.checkCancellation()

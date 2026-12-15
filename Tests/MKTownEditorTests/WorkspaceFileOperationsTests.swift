@@ -37,6 +37,12 @@ final class WorkspaceFileOperationsTests: XCTestCase {
         let replacement = try WorkspaceReplace.plan(root: root, options: options, replacement: "new")
         XCTAssertEqual(replacement.skippedDirectories, 1)
         XCTAssertEqual(replacement.changes.count, 1)
+        XCTAssertThrowsError(try WorkspaceReplace.plan(root: root,
+            options: WorkspaceSearchOptions(query: "photo.png"), replacement: "new.png")) { error in
+            guard case .noMatches(skippedDirectories: 1)? = error as? WorkspaceReplaceError else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
 
         try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: notes.path)
         XCTAssertThrowsError(try plan.apply())
