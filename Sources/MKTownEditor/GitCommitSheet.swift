@@ -31,7 +31,7 @@ struct GitCommitSheet: View {
                 .disabled(busy)
                 Button("閉じる") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("保存済みファイルの変更を操作します。通信操作は行いません。")
+            Text("アプリは保存済みファイルをローカルで操作します。Gitフックは外部と通信する場合があります。")
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             if busy { ProgressView() }
@@ -111,9 +111,9 @@ struct GitCommitSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
                 TextField("コミットメッセージ", text: $message)
                     .textFieldStyle(.roundedBorder)
-                Toggle("リポジトリのフックを実行する", isOn: $runsHooks)
+                Toggle("コミット時にGitフックを実行する", isOn: $runsHooks)
                     .toggleStyle(.checkbox)
-                    .help("オフにすると、pre-commitなどのフックを実行せずにコミットします（git commit --no-verify）。")
+                    .help("オフにすると、メッセージの編集やコミット後の処理を含め、コミット時のすべてのGitフックを省略します。")
                 Button("ステージ済みの変更をコミット") {
                     Task { await commit() }
                 }
@@ -208,25 +208,28 @@ struct GitCommitSheet: View {
         guard let snapshot else { return }
         let value = message
         let hooks = runsHooks
-        await mutate {
+        let committed = await mutate {
             try GitRepository.commit(message: value, in: snapshot.rootURL, runsHooks: hooks)
         }
-        if let error, hooks {
-            self.error = error + "\n" + String(localized: "フックが原因でコミットできない場合は、「リポジトリのフックを実行する」をオフにしてください。")
+        if !committed, let error, hooks {
+            self.error = error + "\n" + String(localized: "フックが原因の場合は、「コミット時にGitフックを実行する」をオフにすると、コミット時のすべてのフックを省略できます。")
         }
-        if error == nil { message = "" }
+        if committed { message = "" }
     }
 
-    private func mutate(_ operation: @escaping @Sendable () throws -> Void) async {
+    @discardableResult
+    private func mutate(_ operation: @escaping @Sendable () throws -> Void) async -> Bool {
         busy = true
         do {
             try await Task.detached(priority: .userInitiated, operation: operation).value
             busy = false
             selected.removeAll()
             await refresh()
+            return true
         } catch {
             busy = false
             self.error = error.localizedDescription
+            return false
         }
     }
 }

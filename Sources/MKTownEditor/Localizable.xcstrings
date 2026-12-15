@@ -2206,12 +2206,12 @@
         }
       }
     },
-    "コミットが時間切れになりました。リポジトリのフックが終了しなかった可能性があります。" : {
+    "コミットが時間切れになりました。再試行する前に履歴を確認してください。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The commit timed out. A repository hook may not have finished."
+            "value" : "The commit timed out. Check the history before trying again."
           }
         }
       }
@@ -2276,32 +2276,32 @@
         }
       }
     },
-    "リポジトリのフックを実行する" : {
+    "コミット時にGitフックを実行する" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Run Repository Hooks"
+            "value" : "Run Git Hooks During Commit"
           }
         }
       }
     },
-    "オフにすると、pre-commitなどのフックを実行せずにコミットします（git commit --no-verify）。" : {
+    "オフにすると、メッセージの編集やコミット後の処理を含め、コミット時のすべてのGitフックを省略します。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When off, commits without running hooks such as pre-commit (git commit --no-verify)."
+            "value" : "Turn off to skip all Git hooks during commit, including message editing and post-commit actions."
           }
         }
       }
     },
-    "フックが原因でコミットできない場合は、「リポジトリのフックを実行する」をオフにしてください。" : {
+    "フックが原因の場合は、「コミット時にGitフックを実行する」をオフにすると、コミット時のすべてのフックを省略できます。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "If a hook prevents the commit, turn off “Run Repository Hooks.”"
+            "value" : "If a hook blocks the commit, turn off “Run Git Hooks During Commit” to skip all hooks for commits."
           }
         }
       }
@@ -6840,12 +6840,12 @@
         }
       }
     },
-    "保存済みファイルの変更を操作します。通信操作は行いません。" : {
+    "アプリは保存済みファイルをローカルで操作します。Gitフックは外部と通信する場合があります。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Changes to saved files are managed locally. No network operations are performed."
+            "value" : "The app works with saved files locally. Git hooks may use the network."
           }
         }
       }
