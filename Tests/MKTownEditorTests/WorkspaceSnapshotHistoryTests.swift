@@ -190,6 +190,25 @@ final class WorkspaceSnapshotHistoryTests: XCTestCase {
         XCTAssertEqual(try historyFolders(in: store).count, 1)
     }
 
+    func testMergeSkipsOnlyMissingSourceContent() throws {
+        let (root, store) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("old.md")
+        let new = root.appendingPathComponent("new.md")
+        let valid = try store.save("valid", title: "", for: old)
+        let missing = try store.save("missing", title: "", for: old)
+        let folder = try XCTUnwrap(historyFolders(in: store).first)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(missing.id.uuidString + ".md"))
+        let existing = try store.save("existing", title: "", for: new)
+
+        try store.remap(from: old, to: new)
+
+        XCTAssertEqual(try store.entries(for: new).count, 2)
+        XCTAssertEqual(try store.text(for: valid, documentURL: new), "valid")
+        XCTAssertEqual(try store.text(for: existing, documentURL: new), "existing")
+        XCTAssertEqual(try historyFolders(in: store).count, 1)
+    }
+
     func testMergePreservesBothHistoriesOnContentAndIndexWriteFailure() async throws {
         let (root, store) = try makeStore()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -283,7 +283,13 @@ struct WorkspaceSnapshotStore: Sendable {
         do {
             for entry in source.entries where ids.insert(entry.id).inserted {
                 // 索引の確定までは元の本文を残す。中断後に残った未登録の本文も置き換える。
-                let data = try Data(contentsOf: contentURL(for: entry, in: old))
+                let data: Data
+                do {
+                    data = try Data(contentsOf: contentURL(for: entry, in: old))
+                } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                    // 元から本文を失っている項目だけを飛ばし、ほかの履歴は移す。
+                    continue
+                }
                 let destination = contentURL(for: entry, in: new)
                 try writeAtomically(data, destination)
                 copied.append(destination)
