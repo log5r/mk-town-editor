@@ -11,10 +11,13 @@ struct WorkspaceAttachmentEntry: Identifiable, Sendable {
 
 struct WorkspaceAttachmentAuditResult: Sendable {
     let missing: [WorkspaceAttachmentEntry]
-    let unused: [WorkspaceAttachmentEntry]
+    var unused: [WorkspaceAttachmentEntry] = []
     let used: [WorkspaceAttachmentEntry]
     var skippedDocuments: [URL] = []
+    var skippedDirectories = 0
     var isTruncated = false
+
+    var isComplete: Bool { skippedDocuments.isEmpty && skippedDirectories == 0 && !isTruncated }
 }
 
 enum WorkspaceAttachmentAudit {
@@ -74,9 +77,12 @@ enum WorkspaceAttachmentAudit {
         let missing = entries(references.keys.filter { !FileManager.default.fileExists(atPath: $0.path) },
                               exist: false)
         let assetKeys = Set(assets.map { $0.resolvingSymlinksInPath().standardizedFileURL })
-        let unused = skipped.isEmpty && !index.isTruncated ? entries(assetKeys.filter { references[$0] == nil }) : []
         let used = entries(assetKeys.filter { references[$0] != nil })
-        return WorkspaceAttachmentAuditResult(missing: missing, unused: unused, used: used,
-            skippedDocuments: skipped, isTruncated: index.isTruncated)
+        var result = WorkspaceAttachmentAuditResult(missing: missing, used: used,
+            skippedDocuments: skipped, skippedDirectories: index.skippedDirectories, isTruncated: index.isTruncated)
+        if result.isComplete {
+            result.unused = entries(assetKeys.filter { references[$0] == nil })
+        }
+        return result
     }
 }

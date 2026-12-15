@@ -2448,6 +2448,16 @@
         }
       }
     },
+    "読み込めなかったフォルダが%lld件あります。中のリンクは確認できません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unreadable folders: %lld. Links inside them could not be checked."
+          }
+        }
+      }
+    },
     "読み込めなかったフォルダ: %lld件" : {
       "localizations" : {
         "en" : {

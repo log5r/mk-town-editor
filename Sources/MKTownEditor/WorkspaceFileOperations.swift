@@ -258,6 +258,7 @@ struct WorkspaceMovePlan: Sendable {
     let inspectedDocuments: [WorkspaceDocumentSnapshot]
     let inspectedOpenDocuments: [URL: MarkdownDocument]
     var skippedDocuments: [URL] = []
+    let skippedDirectoryURLs: Set<URL>
     var isTruncated = false
     var readMetadata: WorkspaceFileMetadata.Reader = WorkspaceFileMetadata.read
     var scanMaximumEntries = WorkspaceFileIndex.maximumEntries
@@ -288,7 +289,8 @@ struct WorkspaceMovePlan: Sendable {
         let plannedDocuments = Set((inspectedDocuments.map(\.url) + skippedDocuments).map {
             $0.resolvingSymlinksInPath().standardizedFileURL.path
         })
-        guard currentDocuments == plannedDocuments else {
+        guard currentIndex.skippedDirectoryURLs == skippedDirectoryURLs,
+              currentDocuments == plannedDocuments else {
             throw WorkspaceFileOperationError.workspaceChanged
         }
         guard manager.fileExists(atPath: sourceURL.path) else {
@@ -489,7 +491,8 @@ enum WorkspaceFileOperations {
                                  destinationURL: destination, sourceIdentity: sourceIdentity, changes: changes,
                                  inspectedDocuments: inspectedDocuments,
                                  inspectedOpenDocuments: inspectedOpenDocuments,
-                                 skippedDocuments: skippedDocuments, isTruncated: index.isTruncated,
+                                 skippedDocuments: skippedDocuments,
+                                 skippedDirectoryURLs: index.skippedDirectoryURLs, isTruncated: index.isTruncated,
                                  readMetadata: cache.readMetadata, scanMaximumEntries: scanMaximumEntries)
     }
 
