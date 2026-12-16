@@ -59,6 +59,13 @@ HTML形式では段落をまたぐコメントの内容も描画前に取り除�
 
 ## WordPress公開
 
+公開シートから `PublicationPlan.make` と `makeAsync` に書類の Markdown 構文を渡す。
+これを省略すると、HTML 書き出しの既定値である拡張構文が使われ、基本 Markdown の
+`[@book1]` が文献番号に変わったり、フロントマターが本文から消えたりする。
+`MarkdownCitationsTests.testWordPressMatchesHTMLExportForDocumentDialect` では、
+同じ原稿と `references.bib` を使い、両構文で通常の HTML の本文と送信前の表示、
+投稿用 JSON の `content` が一致することを確認する。
+
 `PublicationPlan.make`/`makeAsync` は `.resolver` で描画し、PNG・JPEG・GIF・WebPの画像と、
 メディア記法が扱う音声・動画をアップロード対象として収集する。本文には `mktown-upload://<番号>/<ファイル名>` を
 仮の参照として書く。送信内容の確認画面には、仮の参照ごとに元のファイルのパスと容量を表示する。

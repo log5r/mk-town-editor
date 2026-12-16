@@ -938,7 +938,8 @@ struct EditorWorkspace: View {
             }
         }
         .sheet(isPresented: $showingPublication) {
-            PublicationSheet(source: $document.text, documentURL: fileURL)
+            PublicationSheet(source: $document.text, documentURL: fileURL,
+                             dialect: documentContext.markdownDialect)
         }
         .sheet(isPresented: $showingCollaboration) {
             if !isReadOnly {
