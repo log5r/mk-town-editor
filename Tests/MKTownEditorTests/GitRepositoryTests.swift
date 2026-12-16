@@ -83,6 +83,34 @@ final class GitRepositoryTests: XCTestCase {
         XCTAssertEqual(try GitRepository.content(of: XCTUnwrap(snapshot.history.first), in: snapshot), "旧版の日本語\n")
     }
 
+    func testOversizedDocumentDiffDoesNotBlockAnotherCommit() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try git(["init", "--quiet"], in: folder)
+        try git(["config", "user.name", "Test"], in: folder)
+        try git(["config", "user.email", "test@example.invalid"], in: folder)
+        let document = folder.appendingPathComponent("large.md")
+        let other = folder.appendingPathComponent("small.md")
+        try "old".write(to: document, atomically: true, encoding: .utf8)
+        try "old".write(to: other, atomically: true, encoding: .utf8)
+        try git(["add", "--", "large.md", "small.md"], in: folder)
+        try git(["commit", "--quiet", "-m", "Base"], in: folder)
+        try Data(repeating: 65, count: 4_000_000).write(to: document)
+        try "new".write(to: other, atomically: true, encoding: .utf8)
+
+        let (root, entries) = try GitRepository.commitStatus(for: document)
+        XCTAssertEqual(entries.map(\.path), ["large.md", "small.md"])
+        XCTAssertThrowsError(try GitRepository.diff(for: "large.md", in: root, staged: false)) { error in
+            guard case GitRepositoryError.tooLarge = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertTrue(try GitRepository.diff(for: "small.md", in: root, staged: false).contains("+new"))
+        try GitRepository.stage(["small.md"], in: root)
+        XCTAssertTrue(try GitRepository.diff(for: "small.md", in: root, staged: true).contains("+new"))
+        try GitRepository.commit(message: "Update small", in: root)
+        XCTAssertEqual(try GitRepository.commitStatus(for: document).entries.map(\.path), ["large.md"])
+    }
+
     func testStagesUnstagesAndCommitsOnlyReviewedIndex() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
