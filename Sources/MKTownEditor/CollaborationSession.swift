@@ -47,6 +47,51 @@ struct CollaborationAdvertisement {
 enum CollaborationPacket: Codable {
     case state(CollaborativeDocument)
     case delta(CollaborativeDocument.Delta)
+    case statePart(id: UUID, index: Int, count: Int, bytes: Data)
+
+    static let maximumBytes = 5_000_000
+    // Leave room for Base64 and JSON. Six parts cover 50,000 ordinary atoms
+    // plus comments while bounding incomplete transfers per connected peer.
+    static let partBytes = 3_000_000
+    static let maximumParts = 6
+
+    func transmit(_ send: (Data) throws -> Void) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let data = try encoder.encode(self)
+        if data.count <= Self.maximumBytes {
+            try send(data)
+            return
+        }
+        guard case .state = self, data.count <= Self.maximumParts * Self.partBytes else {
+            throw TransferError.tooLarge
+        }
+        let id = UUID()
+        let count = (data.count + Self.partBytes - 1) / Self.partBytes
+        for index in 0..<count {
+            let start = index * Self.partBytes
+            let end = min(start + Self.partBytes, data.count)
+            let part = Self.statePart(id: id, index: index, count: count, bytes: data.subdata(in: start..<end))
+            let encoded = try encoder.encode(part)
+            guard encoded.count <= Self.maximumBytes else { throw TransferError.tooLarge }
+            try send(encoded)
+        }
+    }
+
+    private enum TransferError: LocalizedError {
+        case tooLarge
+        var errorDescription: String? {
+            String(localized: "共有データが上限を超えたため、変更を送信できませんでした。")
+        }
+    }
+}
+
+/// Reliable delivery preserves order. A new first part supersedes an interrupted transfer.
+private struct StateTransfer {
+    let id: UUID
+    let count: Int
+    var data = Data()
+    var nextIndex = 0
 }
 
 /// Multipeer explicitly permits answering invitations later; this box moves its callback to the main actor.
@@ -67,6 +112,7 @@ final class CollaborationSession: NSObject, ObservableObject {
     @Published private(set) var participantNames: [String] = []
     @Published var error: String?
 
+    private var transfers: [MCPeerID: StateTransfer] = [:]
     private var document: CollaborativeDocument?
     private var peerID: MCPeerID?
     private var session: MCSession?
@@ -137,6 +183,7 @@ final class CollaborationSession: NSObject, ObservableObject {
     func beginGuestSession(roomID id: UUID, title: String, code: String) {
         canSendChanges = false
         pendingTextID = nil
+        transfers.removeAll()
         self.code = code
         roomID = id
         activeTitle = title
@@ -162,6 +209,7 @@ final class CollaborationSession: NSObject, ObservableObject {
         foundPeers = [:]
         nearbyRooms = []
         participantNames = []
+        transfers.removeAll()
         document = nil
         role = nil
         roomID = nil
@@ -230,23 +278,47 @@ final class CollaborationSession: NSObject, ObservableObject {
         guard canSendChanges, let session else { return }
         let recipients = peers ?? session.connectedPeers
         guard !recipients.isEmpty else { return }
-        do {
-            let data = try JSONEncoder().encode(packet)
-            guard data.count <= 5_000_000 else {
-                stop()
-                error = String(localized: "共有データが上限を超えたため、接続を終了しました。")
-                return
-            }
-            try session.send(data, toPeers: recipients, with: .reliable)
-        } catch { self.error = error.localizedDescription }
+        transmit(packet) { try session.send($0, toPeers: recipients, with: .reliable) }
+    }
+
+    func transmit(_ packet: CollaborationPacket, using send: (Data) throws -> Void) {
+        do { try packet.transmit(send) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func decode(_ data: Data, from peer: MCPeerID) -> CollaborationPacket? {
+        let decoder = JSONDecoder()
+        guard data.count <= CollaborationPacket.maximumBytes,
+              let packet = try? decoder.decode(CollaborationPacket.self, from: data) else { return nil }
+        guard case let .statePart(id, index, count, bytes) = packet else {
+            if case .state = packet { transfers[peer] = nil }
+            return packet
+        }
+
+        var transfer = transfers.removeValue(forKey: peer)
+        if index == 0 { transfer = StateTransfer(id: id, count: count) }
+        guard var current = transfer, current.id == id, current.count == count,
+              (2...CollaborationPacket.maximumParts).contains(count),
+              current.nextIndex == index, !bytes.isEmpty, bytes.count <= CollaborationPacket.partBytes else {
+            return nil
+        }
+        current.data.append(bytes)
+        current.nextIndex += 1
+        if current.nextIndex < count {
+            transfers[peer] = current
+            return nil
+        }
+        guard let full = try? decoder.decode(CollaborationPacket.self, from: current.data),
+              case .state = full else { return nil }
+        return full
     }
 
     func receive(_ data: Data, from peer: MCPeerID) {
-        guard data.count <= 5_000_000, var document,
-              let packet = try? JSONDecoder().decode(CollaborationPacket.self, from: data) else { return }
+        guard var document, let packet = decode(data, from: peer) else { return }
         let previousText = document.text
         var relay: CollaborationPacket?
         switch packet {
+        case .statePart: return // Handled by decode before merging.
         case .state(let incoming):
             guard incoming.roomID == document.roomID else { return }
             document.merge(incoming)
@@ -259,7 +331,6 @@ final class CollaborationSession: NSObject, ObservableObject {
         }
         let text = document.text
         guard document.atomCount <= 50_000, text.count <= 20_000 else {
-            stop()
             error = String(localized: "受信した文書が共同編集の上限を超えています。")
             return
         }
@@ -338,6 +409,7 @@ extension CollaborationSession: MCSessionDelegate {
                              didChange state: MCSessionState) {
         Task { @MainActor in
             guard self.session === session else { return }
+            if state == .notConnected { self.transfers[peerID] = nil }
             self.participantNames = session.connectedPeers.map(\.displayName).sorted()
             if state == .connected, let document = self.document {
                 self.send(.state(document), to: [peerID])

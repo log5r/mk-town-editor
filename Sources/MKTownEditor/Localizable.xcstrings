@@ -7136,12 +7136,12 @@
         }
       }
     },
-    "共有データが上限を超えたため、接続を終了しました。" : {
+    "共有データが上限を超えたため、変更を送信できませんでした。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The connection was closed because the shared data exceeded the limit."
+            "value" : "Changes could not be sent because the shared data exceeded the limit."
           }
         }
       }
