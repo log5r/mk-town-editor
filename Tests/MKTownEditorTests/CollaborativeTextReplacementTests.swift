@@ -7,6 +7,88 @@ import XCTest
 
 final class CollaborativeTextReplacementTests: XCTestCase {
     @MainActor
+    func testLargeStateIsMergedOnlyAfterCompleteTransferAndOnReconnect() throws {
+        var host = CollaborativeDocument(text: String(repeating: "a", count: 18_000))
+        let replacement = String(repeating: "b", count: 18_000)
+        let delta = host.edit(to: replacement)
+        XCTAssertEqual(host.atomCount, 36_000)
+        let encoder = JSONEncoder()
+        XCTAssertLessThanOrEqual(try encoder.encode(CollaborationPacket.delta(delta)).count, 5_000_000)
+        XCTAssertGreaterThan(try encoder.encode(CollaborationPacket.state(host)).count, 5_000_000)
+
+        let guest = CollaborationSession()
+        guest.beginGuestSession(roomID: host.roomID, title: "Room", code: "123456")
+        let peer = MCPeerID(displayName: "host")
+        var parts: [Data] = []
+        try CollaborationPacket.state(host).transmit { parts.append($0) }
+        XCTAssertGreaterThan(parts.count, 1)
+        XCTAssertTrue(parts.allSatisfy { $0.count <= 5_000_000 })
+        for part in parts.dropLast() {
+            guest.receive(part, from: peer)
+            XCTAssertNil(guest.pendingTextID)
+            XCTAssertFalse(guest.canSendChanges)
+        }
+        guest.receive(try XCTUnwrap(parts.last), from: peer)
+        var applied = ""
+        guest.applyPendingText { applied = $0; return true }
+        XCTAssertEqual(applied, replacement)
+        XCTAssertNotNil(guest.localChange(replacement + "!"))
+
+        _ = host.edit(to: "?" + replacement)
+        try CollaborationPacket.state(host).transmit { guest.receive($0, from: peer) }
+        guest.applyPendingText { applied = $0; return true }
+        XCTAssertEqual(applied, "?" + replacement + "!")
+    }
+
+    @MainActor
+    func testInterruptedStateCannotBeCompletedByAnotherPeerOrTransfer() throws {
+        let host = CollaborativeDocument(text: "shared")
+        let guest = CollaborationSession()
+        guest.beginGuestSession(roomID: host.roomID, title: "Room", code: "123456")
+        let first = MCPeerID(displayName: "first")
+        let second = MCPeerID(displayName: "second")
+        let encoder = JSONEncoder()
+        let data = try encoder.encode(CollaborationPacket.state(host))
+        let id = UUID()
+        let start = try encoder.encode(CollaborationPacket.statePart(
+            id: id, index: 0, count: 2, bytes: data.prefix(10)))
+        let end = try encoder.encode(CollaborationPacket.statePart(
+            id: id, index: 1, count: 2, bytes: data.dropFirst(10)))
+        guest.receive(start, from: first)
+        guest.receive(end, from: second)
+        XCTAssertNil(guest.pendingTextID)
+        guest.receive(try encoder.encode(CollaborationPacket.statePart(
+            id: UUID(), index: 1, count: 2, bytes: data.dropFirst(10))), from: first)
+        XCTAssertNil(guest.pendingTextID)
+        guest.receive(start, from: first)
+        guest.receive(end, from: first)
+        XCTAssertNotNil(guest.pendingTextID)
+    }
+
+    @MainActor
+    func testFailedSyncPreservesSessionAndUnsyncedEdits() throws {
+        let original = CollaborativeDocument(text: "shared")
+        let session = CollaborationSession()
+        session.beginGuestSession(roomID: original.roomID, title: "Room", code: "123456")
+        try deliver(.state(original), to: session)
+        session.applyPendingText { _ in true }
+        XCTAssertNotNil(session.localChange("shared!"))
+        session.transmit(.state(original)) { _ in throw CocoaError(.fileWriteUnknown) }
+        XCTAssertNotNil(session.error)
+        XCTAssertTrue(session.isActive)
+        XCTAssertTrue(session.canSendChanges)
+
+        let oversized = CollaborativeDocument(text: String(repeating: "x", count: 20_000),
+                                              roomID: original.roomID)
+        try deliver(.state(oversized), to: session)
+        XCTAssertTrue(session.isActive)
+        XCTAssertNil(session.pendingTextID)
+        let delta = try XCTUnwrap(session.localChange("shared!!"))
+        XCTAssertEqual(delta.inserts.map(\.character), ["!"])
+        XCTAssertTrue(delta.deletes.isEmpty)
+    }
+
+    @MainActor
     private func deliver(_ packet: CollaborationPacket, to session: CollaborationSession) throws {
         session.receive(try JSONEncoder().encode(packet), from: MCPeerID(displayName: "host"))
     }
