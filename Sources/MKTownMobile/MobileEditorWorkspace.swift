@@ -32,6 +32,7 @@ struct MobileEditorWorkspace: View {
             let layout = MobileEditorLayout(width: geometry.size.width,
                 accessibilityText: dynamicTypeSize.isAccessibilitySize,
                 presentation: editorState.presentation, compactPreview: editorState.compactPreview)
+            let previewSource = layout.previewSource(document.text).map(MarkdownSourceText.init)
             HStack(spacing: 0) {
                 if layout.showsEditor {
                     // Not TextEditor: it jumps while typing in long wrapped documents (issue #84).
@@ -42,6 +43,9 @@ struct MobileEditorWorkspace: View {
                 }
                 if layout.showsEditor && layout.showsPreview { Divider() }
                 if layout.showsPreview { previewContent }
+            }
+            .onChange(of: previewSource, initial: true) { _, source in
+                previewStore.update(source: source?.text)
             }
             .onChange(of: layout.showsEditor) { _, visible in
                 if !visible {
@@ -88,10 +92,6 @@ struct MobileEditorWorkspace: View {
                     .accessibilityIdentifier("openSettings")
                 }
             }
-        }
-        .onAppear { previewStore.update(source: document.text) }
-        .onChange(of: MarkdownSourceText(document.text)) { _, source in
-            previewStore.update(source: source.text)
         }
         .onDisappear { previewStore.cancel() }
         .sheet(isPresented: $showingSettings) {

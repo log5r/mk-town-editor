@@ -28,7 +28,11 @@ final class MobilePreviewStore: ObservableObject {
         self.parse = parse
     }
 
-    func update(source: String) {
+    func update(source: String?) {
+        guard let source else {
+            cancel()
+            return
+        }
         guard requestedSource?.utf8.elementsEqual(source.utf8) != true else { return }
         generation += 1
         requestedSource = source

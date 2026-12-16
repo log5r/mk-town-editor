@@ -77,6 +77,48 @@ final class MobilePreviewStoreTests: XCTestCase {
         withExtendedLifetime(subscription) {}
     }
 
+    func testPreviewOnlyParsesLatestVisibleSourceAcrossDuoWidths() async {
+        let hidden = expectation(description: "hidden edits never parsed")
+        hidden.isInverted = true
+        let opened = expectation(description: "split preview started")
+        let resumed = expectation(description: "compact preview started")
+        let folded = expectation(description: "folded edits never parsed")
+        folded.isInverted = true
+        let published = expectation(description: "latest preview published")
+        let probe = ParserProbe(started: ["edit": hidden, "folded": folded, "split": opened, "latest": resumed])
+        let store = MobilePreviewStore(debounce: .zero) { await probe.parse($0) }
+        let subscription = store.$preview.dropFirst().sink { preview in
+            XCTAssertEqual(preview.blocks.map { String($0.text.characters) }, ["latest"])
+            published.fulfill()
+        }
+        func update(_ text: String, width: Double, mode: MobileEditorPresentation = .automatic,
+                    compactPreview: Bool = false) {
+            let layout = MobileEditorLayout(width: width, accessibilityText: false,
+                presentation: mode, compactPreview: compactPreview)
+            store.update(source: layout.previewSource(text))
+        }
+
+        update("edit", width: 900, mode: .editor)
+        await fulfillment(of: [hidden], timeout: 0.05)
+        update("split", width: 900)
+        await fulfillment(of: [opened], timeout: 2)
+        update("split", width: 390)
+        update("folded", width: 390)
+        await probe.finish("split")
+        await fulfillment(of: [folded], timeout: 0.05)
+        XCTAssertTrue(store.preview.blocks.isEmpty)
+        update("latest", width: 390)
+        update("latest", width: 390, compactPreview: true)
+        await fulfillment(of: [resumed], timeout: 2)
+        update("latest", width: 900)
+        await probe.finish("latest")
+        await fulfillment(of: [published], timeout: 2)
+        withExtendedLifetime(subscription) {}
+        let calls = await probe.calls
+        XCTAssertEqual(calls, ["split", "latest"])
+        XCTAssertEqual(store.preview.blocks.map { String($0.text.characters) }, ["latest"])
+    }
+
     func testDisappearanceDiscardsPendingAndRunningResults() async {
         let first = expectation(description: "first started")
         let pending = expectation(description: "cancelled pending never starts")
