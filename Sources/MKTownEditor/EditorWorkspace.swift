@@ -308,6 +308,7 @@ struct EditorWorkspace: View {
     @State private var showingCollaboration = false
     @State private var showingAISuggestion = false
     @StateObject private var collaboration = CollaborationSession()
+    @State private var cloudStatusLoad = CloudFileLoad()
     @State private var cloudStatus: CloudFileStatus?
     @State private var showingFolderSettings = false
     @State private var showingPreviewSearch = false
@@ -1712,6 +1713,7 @@ struct EditorWorkspace: View {
             transientState.positionSaveTask?.cancel()
             cloudMonitor?.stop()
             cloudMonitor = nil
+            cloudStatusLoad.cancel()
             analysisStore.cancel()
         }
     }
@@ -2623,8 +2625,15 @@ struct EditorWorkspace: View {
     }
 
     private func refreshCloudStatus() {
-        let next = fileURL.flatMap { try? CloudFileStatus.read(at: $0) }
-        if cloudStatus != next { cloudStatus = next }
+        guard let fileURL else {
+            cloudStatusLoad.cancel()
+            cloudStatus = nil
+            return
+        }
+        cloudStatusLoad.start({ try CloudFileStatus.read(at: fileURL) }) { result in
+            let next = try? result.get()
+            if cloudStatus != next { cloudStatus = next }
+        }
     }
 
     private func applyCollaborativeText() {

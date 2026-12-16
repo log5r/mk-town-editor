@@ -119,4 +119,62 @@ final class CloudFileStatusTests: XCTestCase {
         XCTAssertThrowsError(try CloudFileStatus.read(at: missing))
         XCTAssertThrowsError(try CloudFileVersions.readCurrent(at: missing))
     }
+
+    @MainActor
+    func testDelayedReadCannotPublishAfterReselectionOrDismissal() async {
+        for reselect in [true, false] {
+            let load = CloudFileLoad()
+            let (started, signal) = AsyncStream<Void>.makeStream()
+            let release = DispatchSemaphore(value: 0)
+            var displayed: [String] = []
+            let first = load.start({
+                XCTAssertFalse(Thread.isMainThread)
+                signal.finish()
+                XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
+                if reselect { throw CloudFileError.contentsUnavailable }
+                return "old"
+            }) { result in
+                displayed.append((try? result.get()) ?? "error")
+            }
+            for await _ in started {}
+            XCTAssertTrue(load.isLoading)
+            if reselect {
+                await load.start({ "new" }) { result in
+                    displayed.append((try? result.get()) ?? "error")
+                }.value
+            } else {
+                load.cancel()
+            }
+            release.signal()
+            await first.value
+            XCTAssertFalse(load.isLoading)
+            XCTAssertEqual(displayed, reselect ? ["new"] : [])
+        }
+    }
+
+    func testComparisonStopsAtFirstExcessByteEvenWithShortReads() throws {
+        var bytesRead = 0
+        XCTAssertThrowsError(try CloudFileVersions.readText { count in
+            let size = min(count, 30_000)
+            bytesRead += size
+            return Data(repeating: 65, count: size)
+        }) {
+            XCTAssertEqual($0 as? CloudFileError, .tooLarge)
+        }
+        XCTAssertEqual(bytesRead, 4_000_001)
+
+        let document = try temporaryDocument(String(repeating: "a", count: 4_000_000))
+        defer { try? FileManager.default.removeItem(at: document) }
+        XCTAssertEqual(try CloudFileComparison(at: document).diskText.text.utf8.count, 4_000_000)
+        let version = Version("A")
+        let snapshot = try CloudConflictSnapshot([version])
+        try Data(repeating: 65, count: 4_000_001).write(to: document)
+        XCTAssertThrowsError(try CloudFileVersions.resolve(
+            at: document, compared: snapshot, selectedText: "", unresolved: { _ in [version] }
+        )) {
+            XCTAssertEqual($0 as? CloudFileError, .tooLarge)
+        }
+        XCTAssertFalse(version.isResolved)
+        XCTAssertEqual(version.removals, 0)
+    }
 }
