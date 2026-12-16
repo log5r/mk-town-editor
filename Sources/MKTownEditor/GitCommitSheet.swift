@@ -4,12 +4,13 @@ struct GitCommitSheet: View {
     @Environment(\.dismiss) private var dismiss
     let fileURL: URL
     let openFile: (URL) -> Void
-    @State private var snapshot: GitSnapshot?
+    @State private var rootURL: URL?
     @State private var entries: [GitStatusEntry] = []
     @State private var selected: Set<String> = []
     @State private var selectedPath: String?
     @State private var stagedPreview = false
     @State private var diff = ""
+    @State private var diffError: String?
     @State private var diffTask: Task<Void, Never>?
     @State private var message = ""
     @State private var error: String?
@@ -35,8 +36,8 @@ struct GitCommitSheet: View {
                 .font(.caption).foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             if busy { ProgressView() }
-            if let snapshot {
-                Text(snapshot.rootURL.path).font(.caption).foregroundStyle(.secondary)
+            if let rootURL {
+                Text(rootURL.path).font(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled)
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -79,7 +80,7 @@ struct GitCommitSheet: View {
                                     Text(entry.path).lineLimit(1)
                                     Spacer()
                                     Button("編集") {
-                                        openFile(snapshot.rootURL.appendingPathComponent(entry.path))
+                                        openFile(rootURL.appendingPathComponent(entry.path))
                                     }
                                     Button("解消済みとしてステージ") {
                                         Task { await stageResolved(entry.path) }
@@ -101,7 +102,7 @@ struct GitCommitSheet: View {
                                 }
                         }
                         GitDiffView(diff: diff,
-                                    placeholder: String(localized: "差分なし（未追跡ファイルはステージ後に表示）"))
+                                    placeholder: diffError ?? String(localized: "差分なし（未追跡ファイルはステージ後に表示）"))
                             .background(Color.secondary.opacity(0.05))
                     }
                 }
@@ -138,11 +139,10 @@ struct GitCommitSheet: View {
         do {
             let url = fileURL
             let loaded = try await Task.detached(priority: .userInitiated) {
-                let snapshot = try GitRepository.load(for: url)
-                return (snapshot, try GitRepository.statusEntries(in: snapshot.rootURL))
+                try GitRepository.commitStatus(for: url)
             }.value
-            snapshot = loaded.0
-            entries = loaded.1
+            rootURL = loaded.rootURL
+            entries = loaded.entries
             selected.formIntersection(Set(entries.map(\.path)))
             if let selectedPath, !entries.contains(where: { $0.path == selectedPath }) {
                 self.selectedPath = nil
@@ -160,56 +160,56 @@ struct GitCommitSheet: View {
     private func reloadDiff() {
         diffTask?.cancel()
         diff = ""
+        diffError = nil
         guard let path = selectedPath else { return }
         diffTask = Task { await loadDiff(path: path) }
     }
 
     private func loadDiff(path: String) async {
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-        guard let snapshot else { return }
+        guard let rootURL else { return }
         let staged = stagedPreview
         do {
             let result = try await Task.detached(priority: .userInitiated) {
-                try GitRepository.diff(for: path, in: snapshot.rootURL, staged: staged)
+                try GitRepository.diff(for: path, in: rootURL, staged: staged)
             }.value
             guard !Task.isCancelled, selectedPath == path else { return }
             diff = result
-            error = nil
         } catch {
             guard !Task.isCancelled, selectedPath == path else { return }
-            self.error = error.localizedDescription
+            diffError = error.localizedDescription
         }
     }
 
     private func stageSelected() async {
-        guard let snapshot else { return }
+        guard let rootURL else { return }
         let paths = Array(selected)
         await mutate {
-            try GitRepository.stage(paths, in: snapshot.rootURL)
+            try GitRepository.stage(paths, in: rootURL)
         }
     }
 
     private func unstageSelected() async {
-        guard let snapshot else { return }
+        guard let rootURL else { return }
         let paths = Array(selected)
         await mutate {
-            try GitRepository.unstage(paths, in: snapshot.rootURL)
+            try GitRepository.unstage(paths, in: rootURL)
         }
     }
 
     private func stageResolved(_ path: String) async {
-        guard let snapshot else { return }
+        guard let rootURL else { return }
         await mutate {
-            try GitRepository.stageResolvedConflict(path, in: snapshot.rootURL)
+            try GitRepository.stageResolvedConflict(path, in: rootURL)
         }
     }
 
     private func commit() async {
-        guard let snapshot else { return }
+        guard let rootURL else { return }
         let value = message
         let hooks = runsHooks
         let committed = await mutate {
-            try GitRepository.commit(message: value, in: snapshot.rootURL, runsHooks: hooks)
+            try GitRepository.commit(message: value, in: rootURL, runsHooks: hooks)
         }
         if !committed, let error, hooks {
             self.error = error + "\n" + String(localized: "フックが原因の場合は、「コミット時にGitフックを実行する」をオフにすると、コミット時のすべてのフックを省略できます。")

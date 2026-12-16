@@ -52,7 +52,7 @@ enum GitRepositoryError: LocalizedError {
 }
 
 enum GitRepository {
-    static func load(for documentURL: URL) throws -> GitSnapshot {
+    private static func location(for documentURL: URL) throws -> (URL, URL, String) {
         guard documentURL.isFileURL else { throw GitRepositoryError.invalidDocument }
         let fileURL = documentURL.standardizedFileURL
         let folder = fileURL.deletingLastPathComponent()
@@ -64,6 +64,16 @@ enum GitRepository {
         else { throw GitRepositoryError.invalidDocument }
         let root = URL(fileURLWithPath: location[0], isDirectory: true).standardizedFileURL
         let relativePath = location[1] + fileURL.lastPathComponent
+        return (root, fileURL, relativePath)
+    }
+
+    static func commitStatus(for documentURL: URL) throws -> (rootURL: URL, entries: [GitStatusEntry]) {
+        let (root, _, _) = try location(for: documentURL)
+        return (root, try statusEntries(in: root))
+    }
+
+    static func load(for documentURL: URL) throws -> GitSnapshot {
+        let (root, fileURL, relativePath) = try location(for: documentURL)
         let status = try run(in: root, arguments: ["status", "--short", "--untracked-files=normal"])
         let hasHead = (try? run(in: root, arguments: ["rev-parse", "--verify", "HEAD"])) != nil
         let diff = hasHead ? try run(in: root,
@@ -230,16 +240,24 @@ enum GitRepository {
         }
         try output.synchronize()
         try errors.synchronize()
-        let data = try Data(contentsOf: outputURL)
-        // Hooks and progress can write a lot to standard error; the end holds the failure.
-        let errorData = try Data(contentsOf: errorURL).suffix(20_000)
-        guard data.count <= 4_000_000 else { throw GitRepositoryError.tooLarge }
         guard process.terminationStatus == 0 else {
+            // Hooks and progress can write a lot to standard error; the end holds the failure.
+            let reader = try FileHandle(forReadingFrom: errorURL)
+            defer { try? reader.close() }
+            let size = try reader.seekToEnd()
+            try reader.seek(toOffset: size - min(size, 20_000))
+            let errorData = try reader.read(upToCount: 20_000) ?? Data()
             let message = String(decoding: errorData, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             throw GitRepositoryError.commandFailed(message.isEmpty
                 ? String(localized: "Gitの読み取りに失敗しました。") : message)
         }
+        let limit = 4_000_000
+        guard try output.seekToEnd() <= UInt64(limit) else { throw GitRepositoryError.tooLarge }
+        let reader = try FileHandle(forReadingFrom: outputURL)
+        defer { try? reader.close() }
+        let data = try reader.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit else { throw GitRepositoryError.tooLarge }
         return try decodeOutput(data)
     }
 }
