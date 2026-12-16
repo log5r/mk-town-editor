@@ -29,6 +29,12 @@ struct GitStatusEntry: Equatable, Sendable, Identifiable {
     var isStaged: Bool { indexStatus != " " && indexStatus != "?" && !isConflicted }
 }
 
+struct GitCommitStatus: Sendable {
+    let rootURL: URL
+    let entries: [GitStatusEntry]
+    fileprivate let stagedChanges: Data
+}
+
 enum GitRepositoryError: LocalizedError {
     case invalidDocument
     case commandFailed(String)
@@ -36,6 +42,7 @@ enum GitRepositoryError: LocalizedError {
     case commitTimedOut
     case tooLarge
     case invalidSelection
+    case staleIndex
     case unresolvedConflict
 
     var errorDescription: String? {
@@ -46,6 +53,7 @@ enum GitRepositoryError: LocalizedError {
         case .commitTimedOut: String(localized: "コミットが時間切れになりました。再試行する前に履歴を確認してください。")
         case .tooLarge: String(localized: "Gitの読み取り結果が大きすぎます。")
         case .invalidSelection: String(localized: "変更ファイルの選択を確認してください。")
+        case .staleIndex: String(localized: "ステージ済みの内容が変わりました。変更一覧と差分を再確認してください。")
         case .unresolvedConflict: String(localized: "競合記号を解消し、保存してからステージしてください。")
         }
     }
@@ -67,9 +75,21 @@ enum GitRepository {
         return (root, fileURL, relativePath)
     }
 
-    static func commitStatus(for documentURL: URL) throws -> (rootURL: URL, entries: [GitStatusEntry]) {
+    static func commitStatus(for documentURL: URL) throws -> GitCommitStatus {
         let (root, _, _) = try location(for: documentURL)
-        return (root, try statusEntries(in: root))
+        // Don't pair an old file list with a newer index if another client stages during refresh.
+        let changes = try stagedChanges(in: root)
+        let entries = try statusEntries(in: root)
+        guard try stagedChanges(in: root) == changes else { throw GitRepositoryError.staleIndex }
+        return GitCommitStatus(rootURL: root, entries: entries, stagedChanges: changes)
+    }
+
+    // Compare paths, modes and full object IDs on both sides without loading any patch text.
+    private static func stagedChanges(in root: URL, runsHooks: Bool = true) throws -> Data {
+        try runData(in: root, arguments: hookOptions(runsHooks) + [
+            "diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff",
+            "--ignore-submodules=none"
+        ])
     }
 
     static func load(for documentURL: URL) throws -> GitSnapshot {
@@ -121,6 +141,16 @@ enum GitRepository {
         return entries
     }
 
+    // A lazy preview must still belong to the file list that the sheet is showing.
+    static func diff(for path: String, reviewing status: GitCommitStatus, staged: Bool) throws -> String {
+        let root = status.rootURL
+        guard staged else { return try diff(for: path, in: root, staged: false) }
+        guard try stagedChanges(in: root) == status.stagedChanges else { throw GitRepositoryError.staleIndex }
+        let patch = try diff(for: path, in: root, staged: true)
+        guard try stagedChanges(in: root) == status.stagedChanges else { throw GitRepositoryError.staleIndex }
+        return patch
+    }
+
     static func diff(for path: String, in root: URL, staged: Bool) throws -> String {
         try validate([path], in: root)
         let arguments = staged
@@ -165,12 +195,16 @@ enum GitRepository {
         runsHooks ? [] : ["-c", "core.hooksPath=/dev/null"]
     }
 
-    static func commit(message: String, in root: URL, runsHooks: Bool = true) throws {
+    static func commit(message: String, reviewed: GitCommitStatus, runsHooks: Bool = true) throws {
+        let root = reviewed.rootURL
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         let entries = try statusEntries(in: root, runsHooks: runsHooks)
-        guard !trimmed.isEmpty, trimmed.count <= 2_000,
-              entries.contains(where: \.isStaged),
+        guard try stagedChanges(in: root, runsHooks: runsHooks) == reviewed.stagedChanges,
               !entries.contains(where: \.isConflicted) else {
+            throw GitRepositoryError.staleIndex
+        }
+        guard !trimmed.isEmpty, trimmed.count <= 2_000,
+              entries.contains(where: \.isStaged) else {
             throw GitRepositoryError.invalidSelection
         }
         do {
@@ -211,6 +245,10 @@ enum GitRepository {
 
     private static func run(in folder: URL, arguments: [String], timeout: TimeInterval = 8,
                             decodeOutput: (Data) throws -> String = { String(decoding: $0, as: UTF8.self) }) throws -> String {
+        try decodeOutput(runData(in: folder, arguments: arguments, timeout: timeout))
+    }
+
+    private static func runData(in folder: URL, arguments: [String], timeout: TimeInterval = 8) throws -> Data {
         let temporary = FileManager.default.temporaryDirectory
         let outputURL = temporary.appendingPathComponent("mktown-git-\(UUID().uuidString).out")
         let errorURL = temporary.appendingPathComponent("mktown-git-\(UUID().uuidString).err")
@@ -258,6 +296,6 @@ enum GitRepository {
         defer { try? reader.close() }
         let data = try reader.read(upToCount: limit + 1) ?? Data()
         guard data.count <= limit else { throw GitRepositoryError.tooLarge }
-        return try decodeOutput(data)
+        return data
     }
 }

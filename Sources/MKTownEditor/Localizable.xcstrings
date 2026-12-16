@@ -4572,6 +4572,16 @@
         }
       }
     },
+    "ステージ済みの内容が変わりました。変更一覧と差分を再確認してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The staging area has changed. Review the file list and diff again."
+          }
+        }
+      }
+    },
     "ステージ済みの変更をコミット" : {
       "localizations" : {
         "en" : {
