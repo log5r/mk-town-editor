@@ -232,6 +232,8 @@ macOS版の拡張Markdownでは、`[[ MyNote ]]` と書くとプレビューに�
 
 ### iCloudの競合解消
 
+ファイルプロバイダの応答を待つ間も操作できるように、同期状態の取得、競合版の列挙、ファイルの読み込みとデコードはバックグラウンドで行う。別の版を選ぶか画面を閉じると、前の読み込みが後から完了しても結果やエラーを表示しない。比較時と解消直前の再確認では、上限の4,000,000バイトを超えたかどうかを判定するため、最大4,000,001バイトまで読み込む。
+
 「競合の解消を確定」を押したときに、比較画面を開いてから競合版が増減したり、別の版に入れ替わったりしていると、どの版も解消・削除せずに一覧を更新する。最新の内容をもう一度比較し、採用する版を選び直す。並び順だけが変わった場合はそのまま確定できる。
 
 [Issue #168](https://github.com/log5r/mk-town-editor/issues/168) では、確定時に取得した全件を処理していたため、比較後に届いた版まで削除するおそれがあった。現在は一覧の取得時に各版の [`persistentIdentifier`](https://developer.apple.com/documentation/foundation/nsfileversion/persistentidentifier) を記録する。確定時は同じ協調書き込みの中で未解決版の識別子集合と保存済みの本文を照合し、両方が一致した場合に限り、照合した版に `isResolved` の設定と [`remove()`](https://developer.apple.com/documentation/foundation/nsfileversion/remove%28%29) を行う。

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 struct CloudFileStatus: Equatable, Sendable {
     let isUbiquitous: Bool
@@ -67,6 +68,60 @@ struct CloudConflictSnapshot: Equatable, @unchecked Sendable {
     }
 }
 
+/// A coordinator may finish after cancellation. Check again on the main actor
+/// so a superseded read cannot publish either its value or its error.
+@MainActor @Observable
+final class CloudFileLoad {
+    private var task: Task<Void, Never>?
+    var isLoading: Bool { task != nil }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+
+    @discardableResult
+    func start<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value,
+                                completion: @escaping @MainActor (Result<Value, Error>) -> Void) -> Task<Void, Never> {
+        cancel()
+        let next = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled else { return }
+            let result = Result { try work() }
+            await MainActor.run {
+                guard let self, !Task.isCancelled else { return }
+                self.task = nil
+                completion(result)
+            }
+        }
+        task = next
+        return next
+    }
+}
+
+struct CloudFileComparison: Sendable {
+    struct Version: Sendable {
+        let url: URL
+        let modificationDate: Date?
+        let hasLocalContents: Bool
+    }
+
+    let status: CloudFileStatus
+    let versions: [Version]
+    let snapshot: CloudConflictSnapshot
+    let diskText: MarkdownSourceText
+
+    init(at url: URL) throws {
+        status = try CloudFileStatus.read(at: url)
+        let unresolved = CloudFileVersions.unresolved(at: url)
+        snapshot = try CloudConflictSnapshot(unresolved)
+        versions = unresolved.map {
+            Version(url: $0.url, modificationDate: $0.modificationDate, hasLocalContents: $0.hasLocalContents)
+        }
+        try Task.checkCancellation()
+        diskText = MarkdownSourceText(status.needsDownload ? "" : try CloudFileVersions.readCurrent(at: url))
+    }
+}
+
 enum CloudFileVersions {
     static func requestDownload(at url: URL) throws {
         guard try CloudFileStatus.read(at: url).isUbiquitous else {
@@ -83,7 +138,7 @@ enum CloudFileVersions {
         try coordinatedText(at: url)
     }
 
-    static func read(_ version: NSFileVersion) throws -> String {
+    static func read(_ version: CloudFileComparison.Version) throws -> String {
         guard version.hasLocalContents else { throw CloudFileError.contentsUnavailable }
         return try coordinatedText(at: version.url)
     }
@@ -127,8 +182,21 @@ enum CloudFileVersions {
     }
 
     private static func readText(at coordinatedURL: URL) throws -> String {
-        let data = try Data(contentsOf: coordinatedURL)
-        guard data.count <= 4_000_000 else { throw CloudFileError.tooLarge }
+        let file = try FileHandle(forReadingFrom: coordinatedURL)
+        defer { try? file.close() }
+        return try readText { try file.read(upToCount: $0) }
+    }
+
+    static func readText(read: (Int) throws -> Data?) throws -> String {
+        let limit = 4_000_000
+        var data = Data()
+        while true {
+            try Task.checkCancellation()
+            // One extra byte distinguishes an exact fit from an oversized file.
+            guard let chunk = try read(min(64 * 1024, limit + 1 - data.count)), !chunk.isEmpty else { break }
+            data.append(chunk)
+            guard data.count <= limit else { throw CloudFileError.tooLarge }
+        }
         guard let text = try? MarkdownDocument.decode(data) else {
             throw CloudFileError.contentsUnavailable
         }
