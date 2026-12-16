@@ -4,8 +4,9 @@ struct GitCommitSheet: View {
     @Environment(\.dismiss) private var dismiss
     let fileURL: URL
     let openFile: (URL) -> Void
-    @State private var rootURL: URL?
-    @State private var entries: [GitStatusEntry] = []
+    @State private var status: GitCommitStatus?
+    private var rootURL: URL? { status?.rootURL }
+    private var entries: [GitStatusEntry] { status?.entries ?? [] }
     @State private var selected: Set<String> = []
     @State private var selectedPath: String?
     @State private var stagedPreview = false
@@ -133,7 +134,7 @@ struct GitCommitSheet: View {
             !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private func refresh() async {
+    private func refresh(notice: String? = nil) async {
         busy = true
         defer { busy = false }
         do {
@@ -141,16 +142,17 @@ struct GitCommitSheet: View {
             let loaded = try await Task.detached(priority: .userInitiated) {
                 try GitRepository.commitStatus(for: url)
             }.value
-            rootURL = loaded.rootURL
-            entries = loaded.entries
+            status = loaded
             selected.formIntersection(Set(entries.map(\.path)))
             if let selectedPath, !entries.contains(where: { $0.path == selectedPath }) {
                 self.selectedPath = nil
             }
-            error = nil
+            error = notice
             // The selected file may have changed on disk, so its diff is read again.
             reloadDiff()
         } catch {
+            status = nil
+            reloadDiff()
             self.error = error.localizedDescription
         }
     }
@@ -167,11 +169,11 @@ struct GitCommitSheet: View {
 
     private func loadDiff(path: String) async {
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-        guard let rootURL else { return }
+        guard let status else { return }
         let staged = stagedPreview
         do {
             let result = try await Task.detached(priority: .userInitiated) {
-                try GitRepository.diff(for: path, in: rootURL, staged: staged)
+                try GitRepository.diff(for: path, reviewing: status, staged: staged)
             }.value
             guard !Task.isCancelled, selectedPath == path else { return }
             diff = result
@@ -205,20 +207,17 @@ struct GitCommitSheet: View {
     }
 
     private func commit() async {
-        guard let rootURL else { return }
+        guard let status else { return }
         let value = message
         let hooks = runsHooks
-        let committed = await mutate {
-            try GitRepository.commit(message: value, in: rootURL, runsHooks: hooks)
-        }
-        if !committed, let error, hooks {
-            self.error = error + "\n" + String(localized: "フックが原因の場合は、「コミット時にGitフックを実行する」をオフにすると、コミット時のすべてのフックを省略できます。")
+        let committed = await mutate(showHookHint: hooks) {
+            try GitRepository.commit(message: value, reviewed: status, runsHooks: hooks)
         }
         if committed { message = "" }
     }
 
     @discardableResult
-    private func mutate(_ operation: @escaping @Sendable () throws -> Void) async -> Bool {
+    private func mutate(showHookHint: Bool = false, _ operation: @escaping @Sendable () throws -> Void) async -> Bool {
         busy = true
         do {
             try await Task.detached(priority: .userInitiated, operation: operation).value
@@ -226,9 +225,16 @@ struct GitCommitSheet: View {
             selected.removeAll()
             await refresh()
             return true
+        } catch GitRepositoryError.staleIndex {
+            stagedPreview = true
+            await refresh(notice: GitRepositoryError.staleIndex.localizedDescription)
+            return false
         } catch {
             busy = false
             self.error = error.localizedDescription
+            if showHookHint {
+                self.error = error.localizedDescription + "\n" + String(localized: "フックが原因の場合は、「コミット時にGitフックを実行する」をオフにすると、コミット時のすべてのフックを省略できます。")
+            }
             return false
         }
     }

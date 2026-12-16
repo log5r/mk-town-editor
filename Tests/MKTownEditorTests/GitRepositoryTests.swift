@@ -99,7 +99,9 @@ final class GitRepositoryTests: XCTestCase {
         try Data(repeating: 65, count: 4_000_000).write(to: document)
         try "new".write(to: other, atomically: true, encoding: .utf8)
 
-        let (root, entries) = try GitRepository.commitStatus(for: document)
+        let status = try GitRepository.commitStatus(for: document)
+        let root = status.rootURL
+        let entries = status.entries
         XCTAssertEqual(entries.map(\.path), ["large.md", "small.md"])
         XCTAssertThrowsError(try GitRepository.diff(for: "large.md", in: root, staged: false)) { error in
             guard case GitRepositoryError.tooLarge = error else { return XCTFail("Unexpected error: \(error)") }
@@ -107,7 +109,7 @@ final class GitRepositoryTests: XCTestCase {
         XCTAssertTrue(try GitRepository.diff(for: "small.md", in: root, staged: false).contains("+new"))
         try GitRepository.stage(["small.md"], in: root)
         XCTAssertTrue(try GitRepository.diff(for: "small.md", in: root, staged: true).contains("+new"))
-        try GitRepository.commit(message: "Update small", in: root)
+        try GitRepository.commit(message: "Update small", reviewed: GitRepository.commitStatus(for: document))
         XCTAssertEqual(try GitRepository.commitStatus(for: document).entries.map(\.path), ["large.md"])
     }
 
@@ -133,11 +135,56 @@ final class GitRepositoryTests: XCTestCase {
         try git(["config", "user.name", "Test"], in: folder)
         try git(["config", "user.email", "test@example.invalid"], in: folder)
         try GitRepository.stage(["first.md"], in: folder)
-        try GitRepository.commit(message: "Update first", in: folder)
+        try GitRepository.commit(message: "Update first", reviewed: GitRepository.commitStatus(for: first))
         let entries = try GitRepository.statusEntries(in: folder)
         XCTAssertEqual(entries.map(\.path), ["second.md"])
         XCTAssertFalse(entries[0].isStaged)
         XCTAssertEqual(try GitRepository.load(for: first).history.first?.subject, "Update first")
+    }
+
+    func testCommitRequiresReviewAfterExternalIndexChanges() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try git(["init", "--quiet"], in: folder)
+        try git(["config", "user.name", "Test"], in: folder)
+        try git(["config", "user.email", "test@example.invalid"], in: folder)
+        let first = folder.appendingPathComponent("first.md")
+        let second = folder.appendingPathComponent("second.md")
+        try "one".write(to: first, atomically: true, encoding: .utf8)
+        try "two".write(to: second, atomically: true, encoding: .utf8)
+        try git(["add", "first.md"], in: folder)
+
+        func assertStale(_ reviewed: GitCommitStatus) throws {
+            XCTAssertThrowsError(try GitRepository.commit(message: "Unexpected", reviewed: reviewed)) { error in
+                guard case GitRepositoryError.staleIndex = error else { return XCTFail("Unexpected error: \(error)") }
+            }
+            XCTAssertTrue(try GitRepository.load(for: first).history.isEmpty)
+        }
+
+        let oneFile = try GitRepository.commitStatus(for: first)
+        try git(["add", "second.md"], in: folder)
+        try assertStale(oneFile)
+
+        let both = try GitRepository.commitStatus(for: first)
+        try git(["rm", "--cached", "second.md"], in: folder)
+        try assertStale(both)
+
+        let before = try GitRepository.commitStatus(for: first)
+        try "new".write(to: first, atomically: true, encoding: .utf8)
+        try git(["add", "first.md"], in: folder)
+        let after = try GitRepository.commitStatus(for: first)
+        XCTAssertEqual(before.entries, after.entries)
+        XCTAssertThrowsError(try GitRepository.diff(for: "first.md", reviewing: before, staged: true)) { error in
+            guard case GitRepositoryError.staleIndex = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertTrue(try GitRepository.diff(for: "first.md", reviewing: after, staged: true).contains("+new"))
+        try assertStale(before)
+
+        try "unstaged".write(to: first, atomically: true, encoding: .utf8)
+        try GitRepository.commit(message: "Reviewed", reviewed: after)
+        let snapshot = try GitRepository.load(for: first)
+        XCTAssertEqual(try GitRepository.content(of: XCTUnwrap(snapshot.history.first), in: snapshot), "new")
     }
 
     func testBracketedPathSelectsOnlyTheNamedFile() throws {
@@ -184,6 +231,7 @@ final class GitRepositoryTests: XCTestCase {
         try git(["init", "--quiet"], in: folder)
         try git(["config", "user.name", "Test"], in: folder)
         try git(["config", "user.email", "test@example.invalid"], in: folder)
+        let note = folder.appendingPathComponent("note.md")
         let hook = folder.appendingPathComponent(".git/hooks/pre-commit")
         // Long output on standard error must not hide the hook's verdict.
         try """
@@ -198,19 +246,19 @@ final class GitRepositoryTests: XCTestCase {
         try "body".write(to: folder.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
         try GitRepository.stage(["note.md"], in: folder)
 
-        XCTAssertThrowsError(try GitRepository.commit(message: "Add note", in: folder)) { error in
+        XCTAssertThrowsError(try GitRepository.commit(message: "Add note", reviewed: GitRepository.commitStatus(for: note))) { error in
             XCTAssertTrue(error.localizedDescription.contains("pre-commit: lint failed"), "\(error)")
         }
         XCTAssertTrue(try GitRepository.statusEntries(in: folder).contains(where: \.isStaged))
 
-        try GitRepository.commit(message: "Skip hooks", in: folder, runsHooks: false)
+        try GitRepository.commit(message: "Skip hooks", reviewed: GitRepository.commitStatus(for: note), runsHooks: false)
         XCTAssertEqual(try GitRepository.load(for: folder.appendingPathComponent("note.md")).history.first?.subject,
                        "Skip hooks")
         try "changed".write(to: folder.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
         try GitRepository.stage(["note.md"], in: folder)
         FileManager.default.createFile(atPath: folder.appendingPathComponent("allow").path, contents: nil)
         try GitRepository.stage(["allow"], in: folder)
-        try GitRepository.commit(message: "Add note", in: folder)
+        try GitRepository.commit(message: "Add note", reviewed: GitRepository.commitStatus(for: note))
         XCTAssertEqual(try GitRepository.load(for: folder.appendingPathComponent("note.md")).history.first?.subject,
                        "Add note")
     }
@@ -233,11 +281,12 @@ final class GitRepositoryTests: XCTestCase {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
         }
 
+        let note = folder.appendingPathComponent("note.md")
         for enabled in [false, true] {
             let message = enabled ? "Run hooks" : "Skip hooks"
             try message.write(to: folder.appendingPathComponent("note.md"), atomically: true, encoding: .utf8)
             try GitRepository.stage(["note.md"], in: folder)
-            try GitRepository.commit(message: message, in: folder, runsHooks: enabled)
+            try GitRepository.commit(message: message, reviewed: GitRepository.commitStatus(for: note), runsHooks: enabled)
             if enabled {
                 let recorded = try String(contentsOf: log, encoding: .utf8)
                 XCTAssertEqual(recorded.split(separator: "\n").map(String.init), names)
