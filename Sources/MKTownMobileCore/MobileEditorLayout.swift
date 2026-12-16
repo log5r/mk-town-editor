@@ -46,6 +46,10 @@ struct MobileEditorLayout {
     let showsEditor: Bool
     let showsPreview: Bool
 
+    func previewSource(_ text: String) -> String? {
+        showsPreview ? text : nil
+    }
+
     init(width: Double, accessibilityText: Bool, presentation: MobileEditorPresentation,
          compactPreview: Bool) {
         let split = width >= 720 && !accessibilityText
