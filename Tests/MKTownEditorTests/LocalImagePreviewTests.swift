@@ -626,6 +626,67 @@ final class LocalImagePreviewTests: XCTestCase {
         XCTAssertFalse(store.hasFailed(url), "A cancelled load is not a failure")
     }
 
+    func testUnknownLengthImageStopsBeforeEndOfResponse() async {
+        XCTAssertTrue(URLProtocol.registerClass(StreamingImageProtocol.self))
+        defer { URLProtocol.unregisterClass(StreamingImageProtocol.self) }
+        let url = StreamingImageProtocol.url
+        let stopped = expectation(forNotification: StreamingImageProtocol.stopped, object: nil)
+        let store = RemoteImageStore.shared
+        let wasEnabled = store.isEnabled
+        defer { store.setEnabled(wasEnabled) }
+        store.setEnabled(true)
+        let load = Task { await store.load(url) }
+        await fulfillment(of: [stopped], timeout: 8)
+        await load.value
+        XCTAssertTrue(store.hasFailed(url))
+        XCTAssertNil(store.image(for: url))
+        XCTAssertNil(store.fullImage(for: url))
+        let rendered = MarkdownRenderer.render("![説明](\(url.absoluteString))")
+        XCTAssertEqual(rendered.string, "画像を読み込めません: 説明")
+        XCTAssertFalse(rendered.string.contains("\u{FFFC}"))
+    }
+
+    func testClosingPreviewCancelsUnfinishedRemoteResponse() async {
+        XCTAssertTrue(URLProtocol.registerClass(StreamingImageProtocol.self))
+        defer { URLProtocol.unregisterClass(StreamingImageProtocol.self) }
+        let started = expectation(forNotification: StreamingImageProtocol.started, object: nil)
+        let stopped = expectation(forNotification: StreamingImageProtocol.stopped, object: nil)
+        let store = RemoteImageStore()
+        store.setEnabled(true)
+        let url = StreamingImageProtocol.pendingURL
+        let load = Task { await store.load(url) }
+        await fulfillment(of: [started], timeout: 2)
+        load.cancel()
+        await fulfillment(of: [stopped], timeout: 2)
+        await load.value
+        XCTAssertFalse(store.hasFailed(url))
+        XCTAssertNil(store.image(for: url))
+    }
+
+    func testDisableCancelsActiveAndQueuedRemoteImages() async {
+        let ready = expectation(description: "4件の取得が開始された")
+        ready.expectedFulfillmentCount = 4
+        let probe = RemoteFetchProbe()
+        let store = RemoteImageStore { _ in
+            try await probe.fetch(ready)
+        }
+        store.setEnabled(true)
+        let urls = (0..<12).map { URL(string: "https://example.com/\($0).png")! }
+        let loads = urls.map { url in Task { await store.load(url) } }
+        await fulfillment(of: [ready], timeout: 2)
+        store.setEnabled(false)
+        store.setEnabled(true)
+        for load in loads { await load.value }
+        let started = await probe.started
+        let cancelled = await probe.cancelled
+        XCTAssertEqual(started, 4)
+        XCTAssertEqual(cancelled, 4)
+        for url in urls {
+            XCTAssertNil(store.image(for: url))
+            XCTAssertFalse(store.hasFailed(url))
+        }
+    }
+
     func testCancelledRemoteURLScansStopWithoutResults() async {
         let markdown = String(repeating: "![a](https://example.com/a.png) text\n\n", count: 20_000)
         let worker = Task.detached { () -> Int in
@@ -690,4 +751,53 @@ private final class TestClock: @unchecked Sendable {
     var now: Date { lock.withLock { value } }
 
     func advance(by seconds: TimeInterval) { lock.withLock { value.addTimeInterval(seconds) } }
+}
+
+private final class StreamingImageProtocol: URLProtocol, @unchecked Sendable {
+    static let started = Notification.Name("StreamingImageProtocol.started")
+    static let stopped = Notification.Name("StreamingImageProtocol.stopped")
+
+    static let url = URL(string: "https://oversized.invalid/image.png")!
+
+    static let pendingURL = URL(string: "https://oversized.invalid/pending.png")!
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url == url || request.url == pendingURL
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+                                       httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if request.url == Self.pendingURL {
+            client?.urlProtocol(self, didLoad: Data([1]))
+            NotificationCenter.default.post(name: Self.started, object: nil)
+            return
+        }
+        client?.urlProtocol(self, didLoad: Data(repeating: 1, count: 5_000_000))
+        client?.urlProtocol(self, didLoad: Data(repeating: 2, count: 5_000_001))
+        // 応答を完了させず、受信側からの中止を待つ。
+    }
+
+    override func stopLoading() {
+        NotificationCenter.default.post(name: Self.stopped, object: nil)
+    }
+}
+
+private actor RemoteFetchProbe {
+    private(set) var started = 0
+    private(set) var cancelled = 0
+
+    func fetch(_ ready: XCTestExpectation) async throws -> Data {
+        started += 1
+        ready.fulfill()
+        do {
+            try await Task.sleep(for: .seconds(3))
+            return Data()
+        } catch {
+            cancelled += 1
+            throw error
+        }
+    }
 }

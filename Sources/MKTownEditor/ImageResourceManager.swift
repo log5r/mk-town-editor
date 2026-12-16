@@ -11,20 +11,29 @@ final class RemoteImageStore: ObservableObject {
     private let images = NSCache<NSURL, NSImage>()
     private let fullImageData = NSCache<NSURL, NSData>()
     private var failed = Set<URL>()
-    private var inFlight = Set<URL>()
+    private var inFlight: [URL: Task<Void, Never>] = [:]
     private(set) var isEnabled = false
     private let fetch: @Sendable (URL) async throws -> Data
 
-    init(fetch: @escaping @Sendable (URL) async throws -> Data = { url in
+    nonisolated static let byteLimit = 10_000_000
+
+    private nonisolated static func download(_ url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode), data.count <= 10_000_000 else {
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
         }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < byteLimit else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
         return data
-    }) {
+    }
+
+    init(fetch: @escaping @Sendable (URL) async throws -> Data = { try await download($0) }) {
         self.fetch = fetch
         images.totalCostLimit = 40_000_000
         fullImageData.totalCostLimit = 40_000_000
@@ -34,6 +43,8 @@ final class RemoteImageStore: ObservableObject {
         guard isEnabled != enabled else { return }
         isEnabled = enabled
         if !enabled {
+            for task in inFlight.values { task.cancel() }
+            inFlight.removeAll()
             images.removeAllObjects()
             fullImageData.removeAllObjects()
             failed.removeAll()
@@ -79,34 +90,35 @@ final class RemoteImageStore: ObservableObject {
     func load(_ url: URL) async {
         guard isEnabled, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               images.object(forKey: url as NSURL) == nil,
-              !failed.contains(url), !inFlight.contains(url) else { return }
-        inFlight.insert(url)
-        defer { inFlight.remove(url) }
+              !failed.contains(url), !Task.isCancelled else { return }
+        if let existing = inFlight[url], !existing.isCancelled { return }
+        // 受信済みのデータがデコード待ちで積み上がらないよう、取得からデコードまで同じ枠を使う。
+        let task = Task {
+            let limiter = ImageDecodeLimiter.remote
+            await limiter.acquire()
+            if !Task.isCancelled { await fetchAndDecode(url) }
+            await limiter.release()
+        }
+        inFlight[url] = task
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if inFlight[url] == task { inFlight[url] = nil }
+    }
+
+    private func fetchAndDecode(_ url: URL) async {
         do {
             let data = try await fetch(url)
-            guard isEnabled, !Task.isCancelled, data.count <= 10_000_000 else {
+            guard isEnabled, !Task.isCancelled, data.count <= Self.byteLimit else {
                 throw URLError(.cannotDecodeContentData)
             }
-            // デコードはメインアクターの外で、同時実行数を制限して行う。プレビューを閉じるなどで
-            // 読み込みが取り消されたら、待機中・実行前のデコードも取り消す。
             let worker = Task.detached(priority: .utility) { () -> CGImage? in
-                let limiter = ImageDecodeLimiter.remote
-                await limiter.acquire()
-                guard !Task.isCancelled else {
-                    await limiter.release()
-                    return nil
-                }
-                let image: CGImage? = {
-                    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                          CGImageSourceGetType(source) != nil else { return nil }
-                    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 960
-                    ] as CFDictionary)
-                }()
-                await limiter.release()
-                return image
+                guard !Task.isCancelled else { return nil }
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      CGImageSourceGetType(source) != nil else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 960
+                ] as CFDictionary)
             }
             let decoded = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard isEnabled, !Task.isCancelled, let thumbnail = decoded else {
@@ -393,8 +405,7 @@ final class LocalImageStore: ObservableObject {
     }
 }
 
-/// 画像のデコードを同時に実行する数の上限。多数の画像を一度に読み込んでも、
-/// デコード中の画像データとCPUの使用を抑える。
+/// ローカル画像はデコード、リモート画像は取得開始からデコードまでの同時実行数を制限する。
 actor ImageDecodeLimiter {
     static let remote = ImageDecodeLimiter(limit: 4)
     static let local = ImageDecodeLimiter(limit: 4)
