@@ -144,10 +144,11 @@ struct PublicationPlan: Sendable {
 
     @MainActor
     static func make(_ config: PublicationConfiguration, markdown: String,
-                     documentURL: URL?, credential: String, date: Date = Date()) throws -> Self {
+                     documentURL: URL?, dialect: MarkdownDialect = .extended,
+                     credential: String, date: Date = Date()) throws -> Self {
         let collector = PublicationUploadCollector()
         let html = config.provider == .wordpress
-            ? MarkdownHTMLExporter.render(markdown, documentURL: documentURL,
+            ? MarkdownHTMLExporter.render(markdown, documentURL: documentURL, dialect: dialect,
                                           images: .resolver { collector.placeholder(for: $0) }) : ""
         return try makePrepared(config, markdown: markdown, html: html, uploads: collector.uploads,
                                 credential: credential, date: date)
@@ -155,10 +156,11 @@ struct PublicationPlan: Sendable {
 
     @MainActor
     static func makeAsync(_ config: PublicationConfiguration, markdown: String,
-                          documentURL: URL?, credential: String, date: Date = Date()) async throws -> Self {
+                          documentURL: URL?, dialect: MarkdownDialect = .extended,
+                          credential: String, date: Date = Date()) async throws -> Self {
         let collector = PublicationUploadCollector()
         let html = config.provider == .wordpress
-            ? try await MarkdownHTMLExporter.renderAsync(markdown, documentURL: documentURL,
+            ? try await MarkdownHTMLExporter.renderAsync(markdown, documentURL: documentURL, dialect: dialect,
                                                          images: .resolver { collector.placeholder(for: $0) }) : ""
         let uploads = collector.uploads
         return try await DocumentWork.perform {

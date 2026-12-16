@@ -78,6 +78,36 @@ final class MarkdownCitationsTests: XCTestCase {
         XCTAssertFalse(other.plainText.contains("Second"))
     }
 
+    func testWordPressMatchesHTMLExportForDocumentDialect() async throws {
+        let (directory, document) = try fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let markdown = "---\ntitle: FrontMatterTitle\n---\n\nCite [@book1]."
+        let config = PublicationConfiguration(provider: .wordpress, endpoint: "https://example.com",
+            account: "writer", title: "Notes", slug: "notes", mode: .draft)
+
+        for dialect in [MarkdownDialect.basic, .extended] {
+            let html = MarkdownHTMLExporter.render(markdown, documentURL: document, dialect: dialect)
+            let start = try XCTUnwrap(html.range(of: "<body>")).upperBound
+            let end = try XCTUnwrap(html.range(of: "</body>")).lowerBound
+            let body = html[start..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertEqual(body.contains("FrontMatterTitle"), dialect == .basic)
+            XCTAssertEqual(body.contains("[@book1]"), dialect == .basic)
+            XCTAssertEqual(body.contains("Cite [2]."), dialect == .extended)
+            XCTAssertEqual(body.contains("Yamada"), dialect == .extended)
+
+            let sync = try PublicationPlan.make(config, markdown: markdown, documentURL: document,
+                                                dialect: dialect, credential: "example")
+            let asyncPlan = try await PublicationPlan.makeAsync(config, markdown: markdown,
+                documentURL: document, dialect: dialect, credential: "example")
+            for plan in [sync, asyncPlan] {
+                XCTAssertEqual(plan.preview, body)
+                let data = try XCTUnwrap(plan.request.httpBody)
+                let payload = try JSONDecoder().decode([String: String].self, from: data)
+                XCTAssertEqual(payload["content"], body)
+            }
+        }
+    }
+
     func testExportAndWordPressOnlyIncludeCitedReferences() async throws {
         let (directory, document) = try fixture()
         defer { try? FileManager.default.removeItem(at: directory) }

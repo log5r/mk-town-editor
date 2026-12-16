@@ -4,6 +4,7 @@ struct PublicationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var source: String
     let documentURL: URL?
+    let dialect: MarkdownDialect
     @State private var provider: PublicationProvider = .wordpress
     @State private var mode: PublicationMode = .draft
     @State private var endpoint = ""
@@ -115,6 +116,10 @@ struct PublicationSheet: View {
         .padding(20)
         .frame(minWidth: 750, minHeight: 690)
         .onChange(of: provider) { _, _ in prepared = nil; credential = "" }
+        .onChange(of: dialect) { _, _ in
+            prepareTask?.cancel()
+            prepared = nil
+        }
         .onChange(of: mode) { _, _ in prepared = nil }
         .onChange(of: endpoint) { _, _ in prepared = nil; credential = "" }
         .onChange(of: account) { _, _ in prepared = nil; credential = "" }
@@ -133,7 +138,8 @@ struct PublicationSheet: View {
             defer { preparing = false; prepareTask = nil }
             do {
                 let plan = try await PublicationPlan.makeAsync(config, markdown: text,
-                    documentURL: documentURL, credential: secret)
+                    documentURL: documentURL, dialect: dialect, credential: secret)
+                try Task.checkCancellation()
                 guard config == configuration, source == text, secret == credential else { return }
                 prepared = plan
                 preparedSource = text
