@@ -38,8 +38,12 @@ final class RemoteImageStore: ObservableObject {
         return data
     }
 
-    init(now: @escaping () -> ContinuousClock.Instant = { .now },
-         fetch: @escaping @Sendable (URL) async throws -> Data = { try await download($0) }) {
+    convenience init(fetch: @escaping @Sendable (URL) async throws -> Data = { try await download($0) }) {
+        self.init(now: { .now }, fetch: fetch)
+    }
+
+    init(now: @escaping () -> ContinuousClock.Instant,
+         fetch: @escaping @Sendable (URL) async throws -> Data) {
         self.now = now
         self.fetch = fetch
         images.totalCostLimit = 40_000_000
