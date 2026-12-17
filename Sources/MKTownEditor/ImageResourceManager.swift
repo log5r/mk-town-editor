@@ -10,7 +10,12 @@ final class RemoteImageStore: ObservableObject {
     @Published private(set) var revision = 0
     private let images = NSCache<NSURL, NSImage>()
     private let fullImageData = NSCache<NSURL, NSData>()
-    private var failed = Set<URL>()
+    private enum Failure {
+        case retryAfter(ContinuousClock.Instant)
+        case invalidImage
+    }
+    private var failures: [URL: Failure] = [:]
+    private let now: () -> ContinuousClock.Instant
     private var inFlight: [URL: Task<Void, Never>] = [:]
     private(set) var isEnabled = false
     private let fetch: @Sendable (URL) async throws -> Data
@@ -33,7 +38,9 @@ final class RemoteImageStore: ObservableObject {
         return data
     }
 
-    init(fetch: @escaping @Sendable (URL) async throws -> Data = { try await download($0) }) {
+    init(now: @escaping () -> ContinuousClock.Instant = { .now },
+         fetch: @escaping @Sendable (URL) async throws -> Data = { try await download($0) }) {
+        self.now = now
         self.fetch = fetch
         images.totalCostLimit = 40_000_000
         fullImageData.totalCostLimit = 40_000_000
@@ -47,7 +54,7 @@ final class RemoteImageStore: ObservableObject {
             inFlight.removeAll()
             images.removeAllObjects()
             fullImageData.removeAllObjects()
-            failed.removeAll()
+            failures.removeAll()
         }
         revision += 1
     }
@@ -62,7 +69,7 @@ final class RemoteImageStore: ObservableObject {
         return NSImage(data: data as Data)
     }
 
-    func hasFailed(_ url: URL) -> Bool { isEnabled && failed.contains(url) }
+    func hasFailed(_ url: URL) -> Bool { isEnabled && failures[url] != nil }
 
     /// 本文から外部画像のURLを集める。解析済みの結果を渡せば本文を再解析しない。
     nonisolated static func referencedURLs(in markdown: String,
@@ -90,8 +97,14 @@ final class RemoteImageStore: ObservableObject {
     func load(_ url: URL) async {
         guard isEnabled, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               images.object(forKey: url as NSURL) == nil,
-              !failed.contains(url), !Task.isCancelled else { return }
+              !Task.isCancelled else { return }
         if let existing = inFlight[url], !existing.isCancelled { return }
+        // 期限が来ても自動では通信せず、次の読み込み要求で再試行する。
+        if let failure = failures[url] {
+            guard case .retryAfter(let deadline) = failure, now() >= deadline else { return }
+            failures[url] = nil
+            revision += 1
+        }
         // 受信済みのデータがデコード待ちで積み上がらないよう、取得からデコードまで同じ枠を使う。
         let task = Task {
             let limiter = ImageDecodeLimiter.remote
@@ -134,7 +147,12 @@ final class RemoteImageStore: ObservableObject {
             revision += 1
         } catch {
             guard isEnabled, !Task.isCancelled else { return }
-            failed.insert(url)
+            switch (error as? URLError)?.code {
+            case .dataLengthExceedsMaximum, .cannotDecodeContentData:
+                failures[url] = .invalidImage
+            default:
+                failures[url] = .retryAfter(now().advanced(by: .seconds(30)))
+            }
             revision += 1
         }
     }
