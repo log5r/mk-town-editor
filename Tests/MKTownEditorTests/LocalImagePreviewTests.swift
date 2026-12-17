@@ -149,13 +149,50 @@ final class LocalImagePreviewTests: XCTestCase {
             URL(string: "https://example.com/file.pdf")!, context: context))
     }
 
+    func testRemoteImageRetriesOfflineFailureOnlyOnEligibleLoad() async {
+        actor Requests {
+            var count = 0
+            func fetch(_ data: Data) throws -> Data {
+                count += 1
+                if count == 1 { throw URLError(.notConnectedToInternet) }
+                return data
+            }
+        }
+        let requests = Requests()
+        var now = ContinuousClock.now
+        let store = RemoteImageStore(now: { now }) { [png] _ in
+            try await requests.fetch(png)
+        }
+        let url = URL(string: "https://example.com/offline.png")!
+        store.setEnabled(true)
+        await store.load(url)
+        XCTAssertTrue(store.hasFailed(url))
+        now = now.advanced(by: .seconds(29))
+        await store.load(url)
+        XCTAssertTrue(store.hasFailed(url))
+        now = now.advanced(by: .seconds(1))
+        let cancelled = Task { await store.load(url) }
+        cancelled.cancel()
+        await cancelled.value
+        let attempts = await requests.count
+        XCTAssertEqual(attempts, 1)
+        await store.load(url)
+        XCTAssertFalse(store.hasFailed(url))
+        XCTAssertNotNil(store.image(for: url))
+        XCTAssertNotNil(store.fullImage(for: url))
+        let total = await requests.count
+        XCTAssertEqual(total, 2)
+    }
+
     func testRemoteImageStoreReportsDecodeFailureAndSkipsUnsupportedScheme() async {
-        let store = RemoteImageStore(fetch: { _ in Data("invalid".utf8) })
+        var now = ContinuousClock.now
+        let store = RemoteImageStore(now: { now }) { _ in Data("invalid".utf8) }
         store.setEnabled(true)
         let url = URL(string: "https://example.com/broken.png")!
         await store.load(url)
         XCTAssertTrue(store.hasFailed(url))
         let revision = store.revision
+        now = now.advanced(by: .seconds(60))
         await store.load(url)
         XCTAssertEqual(store.revision, revision)
         await store.load(URL(fileURLWithPath: "/tmp/image.png"))
