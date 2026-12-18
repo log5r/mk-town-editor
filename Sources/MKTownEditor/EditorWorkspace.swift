@@ -228,8 +228,7 @@ struct EditorWorkspace: View {
     @State private var sourceSplitOrientation: EditorSplitOrientation = .sideBySide
     @State private var sourceSplitRatio = 0.5
     @State private var sourceSplitDragStart: Double?
-    @State private var previewNavigationTarget: PreviewNavigationTarget?
-    @State private var navigationSequence = 0
+    @State private var previewNavigation = PreviewNavigation()
     @State private var showingGoToLine = false
     @State private var showingGoToHeading = false
     @State private var navigationHistory = NavigationHistory()
@@ -1779,7 +1778,7 @@ struct EditorWorkspace: View {
         let preview = MarkdownPreview(
             markdown: displayedSource, documentContext: documentContext,
             onToggleTask: taskAction, snapshot: presentation.snapshot, usesSharedAnalysis: true,
-            navigationTarget: previewUpdates.state.isPaused && !isCurrent ? nil : previewNavigationTarget,
+            navigation: previewUpdates.state.isPaused && !isCurrent ? nil : previewNavigation,
             searchRange: isCurrent ? previewSearchRange : nil,
             onOpenHeading: headingAction, onOpenDocument: { link in
                 Task {
@@ -2759,10 +2758,7 @@ struct EditorWorkspace: View {
     }
 
     private func scrollPreview(to sourceLocation: Int) {
-        navigationSequence += 1
-        previewNavigationTarget = PreviewNavigationTarget(sourceLocation: sourceLocation,
-                                                          sequence: navigationSequence,
-                                                          source: document.text)
+        previewNavigation.move(to: sourceLocation, source: document.text)
     }
 
     private func navigatePreviewSearch(backwards: Bool) {
@@ -2792,10 +2788,7 @@ struct EditorWorkspace: View {
                                                      in: snapshot.analysis),
               block.id != transientState.synchronizedBlockID else { return }
         transientState.synchronizedBlockID = block.id
-        navigationSequence += 1
-        previewNavigationTarget = PreviewNavigationTarget(sourceLocation: block.sourceRange.location,
-                                                          sequence: navigationSequence,
-                                                          source: snapshot.source)
+        previewNavigation.move(to: block.sourceRange.location, source: snapshot.source)
     }
 
     private func synchronizeEditor(to blockID: Int) {

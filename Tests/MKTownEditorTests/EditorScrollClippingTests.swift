@@ -5,6 +5,33 @@ import XCTest
 
 @MainActor
 final class EditorScrollClippingTests: XCTestCase {
+    func testPreviewFollowsSourceWithoutReplacingRootView() async throws {
+        let source = (1...100).map { "## Heading \($0)" }.joined(separator: "\n\n")
+        let navigation = PreviewNavigation()
+        let host = NSHostingView(rootView: MarkdownPreview(markdown: source,
+            documentContext: DocumentContext(fileURL: nil), snapshot: DocumentSnapshot(source: source),
+            usesSharedAnalysis: true, navigation: navigation, onVisibleBlockChange: { _ in }))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.orderOut(nil); window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        func findScroll(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { findScroll(in: $0) }.first
+        }
+        let scroll = try XCTUnwrap(findScroll(in: host))
+        for location in [source.utf16.count, 0] {
+            navigation.move(to: location, source: source)
+            for _ in 0..<100 {
+                try await Task.sleep(for: .milliseconds(10))
+                host.layoutSubtreeIfNeeded()
+                if (scroll.contentView.bounds.minY > 100) == (location > 0) { break }
+            }
+            XCTAssertEqual(scroll.contentView.bounds.minY > 100, location > 0)
+        }
+    }
+
     func testPlainPreviewUpdatesLineBreakPreferenceWithUnchangedSourceAndSnapshot() throws {
         let source = "first\nsecond"
         let snapshot = DocumentSnapshot(source: source)
