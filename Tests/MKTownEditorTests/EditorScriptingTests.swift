@@ -198,7 +198,8 @@ final class EditorScriptingTests: XCTestCase {
         registration.editor.source = .constant("updated")
         var revision = 0
         var events: [UserScript.Event] = []
-        registration.saveRevision = { revision }
+        let identifier = ObjectIdentifier(host)
+        registration.saveRevision = { ScriptSaveRevision(document: identifier, count: revision) }
         registration.receive = { event, _ in events.append(event) }
         window.contentView = registration
         defer {

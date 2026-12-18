@@ -70,6 +70,8 @@
 	<string>NSApplication</string>
 	<key>NSAppleScriptEnabled</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>「スクリプト」メニューで許可したスクリプトが、このアプリを操作してデータをやり取りするために使用します。</string>
 	<key>OSAScriptingDefinition</key>
 	<string>MKTownEditor.sdef</string>
 	<key>NSServices</key>

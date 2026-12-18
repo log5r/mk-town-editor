@@ -9,6 +9,17 @@ final class ScriptEditorTests: XCTestCase {
     private let range = NSRange(location: 1, length: 3)
     private let success = UserScriptResult(stdout: "結果", stderr: "", status: 0, outcome: .exited)
 
+    func testFirstSaveAfterReopeningWithDifferentEncodingCanReuseThePreviousCount() {
+        let first = MarkdownDocument()
+        let reopened = MarkdownDocument()
+        let previous = ScriptSaveRevision(document: ObjectIdentifier(first.saveWhitespaceConfiguration), count: 1)
+        let id = ObjectIdentifier(reopened.saveWhitespaceConfiguration)
+        XCTAssertFalse(ScriptSaveRevision(document: id, count: 0).isSave(after: previous))
+        let saved = ScriptSaveRevision(document: id, count: 1)
+        XCTAssertTrue(saved.isSave(after: previous))
+        XCTAssertFalse(saved.isSave(after: saved))
+    }
+
     func testAllInputAndOutputCombinationsAndSingleUndo() throws {
         let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 180))
         view.allowsUndo = true
@@ -102,6 +113,18 @@ final class ScriptEditorTests: XCTestCase {
         editor.canEdit = { false }
         XCTAssertFalse(invocation.apply(success) { _ in XCTFail() })
         XCTAssertEqual(view.string, "é猫")
+    }
+
+    func testAppendRejectsAnAdditionalSelectionEvenWhenTheFirstHasNotMoved() throws {
+        let editor = ScriptEditor(model: MarkdownEditorModel())
+        var text = original
+        editor.source = Binding(get: { text }, set: { text = $0 })
+        editor.model.selectionDidChange(range)
+        let invocation = try XCTUnwrap(ScriptInvocation(editor: editor, input: .selection, output: .append))
+        editor.model.selectionDidChange([range, NSRange(location: original.utf16.count, length: 0)])
+        XCTAssertEqual(editor.selection, range)
+        XCTAssertFalse(invocation.apply(success) { _ in XCTFail() })
+        XCTAssertEqual(text, original)
     }
 
     func testPreviewSelectionAndUndoAndClosedDocument() throws {

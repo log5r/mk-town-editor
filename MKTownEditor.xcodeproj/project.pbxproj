@@ -125,6 +125,7 @@
 		A1000000000000000000005F /* EditorInvisibleCharacters.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000005F /* EditorInvisibleCharacters.swift */; };
 		A10000000000000000000060 /* EditorShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000060 /* EditorShortcuts.swift */; };
 		F12700000000000000000205 /* MKTownEditor.sdef in Resources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000105 /* MKTownEditor.sdef */; };
+		F12700000000000000000206 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000106 /* InfoPlist.xcstrings */; };
 		A10000000000000000000061 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000061 /* Localizable.xcstrings */; };
 		A10000000000000000000062 /* ExternalDocumentOpen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000062 /* ExternalDocumentOpen.swift */; };
 		A10000000000000000000063 /* MarkdownSafeHTML.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000063 /* MarkdownSafeHTML.swift */; };
@@ -286,6 +287,7 @@
 		CC8E23C10537419482A54EC4 /* EditorHighlightMatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorHighlightMatching.swift; sourceTree = "<group>"; };
 		6739DCA126E944F39DC598EB /* EditorHighlightPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorHighlightPresentation.swift; sourceTree = "<group>"; };
 		F12700000000000000000105 /* MKTownEditor.sdef */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = MKTownEditor.sdef; sourceTree = "<group>"; };
+		F12700000000000000000107 /* MKTownEditor.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MKTownEditor.entitlements; sourceTree = "<group>"; };
 		A2000000000000000000000C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A2000000000000000000000D /* MKTownEditor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MKTownEditor.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000000000000000000000E /* MarkdownPositionMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownPositionMap.swift; sourceTree = "<group>"; };
@@ -375,6 +377,7 @@
 		A2000000000000000000005F /* EditorInvisibleCharacters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorInvisibleCharacters.swift; sourceTree = "<group>"; };
 		A20000000000000000000060 /* EditorShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorShortcuts.swift; sourceTree = "<group>"; };
 		A20000000000000000000061 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		F12700000000000000000106 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		A20000000000000000000062 /* ExternalDocumentOpen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalDocumentOpen.swift; sourceTree = "<group>"; };
 		A20000000000000000000063 /* MarkdownSafeHTML.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownSafeHTML.swift; sourceTree = "<group>"; };
 		A20000000000000000000064 /* MarkdownMultiSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownMultiSelection.swift; sourceTree = "<group>"; };
@@ -642,6 +645,7 @@
 				A2000000000000000000005F /* EditorInvisibleCharacters.swift */,
 				A20000000000000000000060 /* EditorShortcuts.swift */,
 				A20000000000000000000061 /* Localizable.xcstrings */,
+				F12700000000000000000106 /* InfoPlist.xcstrings */,
 				A20000000000000000000062 /* ExternalDocumentOpen.swift */,
 				A2000000000000000000AC47 /* ApplicationActivation.swift */,
 				A2000000000000000000AD04 /* EditorWindowRestoration.swift */,
@@ -721,6 +725,7 @@
 			children = (
 				A200000000000000000000B3 /* Signing.xcconfig */,
 				F12700000000000000000105 /* MKTownEditor.sdef */,
+				F12700000000000000000107 /* MKTownEditor.entitlements */,
 				A2000000000000000000000C /* Info.plist */,
 				A200000000000000000000B0 /* AppIcon.icon */,
 				96FC794F210D3D1903908AC7 /* Mobile-Info.plist */,
@@ -966,6 +971,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F12700000000000000000205 /* MKTownEditor.sdef in Resources */,
+				F12700000000000000000206 /* InfoPlist.xcstrings in Resources */,
 				A10000000000000000000061 /* Localizable.xcstrings in Resources */,
 				A10000000000000000000089 /* Resources/mermaid.min.js in Resources */,
 				A1000000000000000000008A /* Resources/Mermaid-LICENSE.txt in Resources */,
@@ -1367,6 +1373,7 @@
 				DEVELOPMENT_LANGUAGE = en;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = Support/MKTownEditor.entitlements;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mktown.editor;
@@ -1387,6 +1394,7 @@
 				DEVELOPMENT_LANGUAGE = en;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = Support/MKTownEditor.entitlements;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mktown.editor;

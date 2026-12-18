@@ -1666,8 +1666,7 @@ struct EditorWorkspace: View {
     var body: some View {
         statisticsUpdatesView
         .background {
-            ScriptEditorRegistration(model: editorModel, source: $document.text,
-                                     saveRevision: { document.saveRevision }, fileURL: fileURL,
+            ScriptEditorRegistration(model: editorModel, document: $document, fileURL: fileURL,
                                      canEdit: { canEditDocument }, revealSource: {
                 if mode.wrappedValue == .preview { mode.wrappedValue = .editor }
             })

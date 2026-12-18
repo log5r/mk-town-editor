@@ -136,7 +136,7 @@ else
     xcrun lipo -create "${helper_slices[@]}" -output "$helper"
 fi
 codesign --force --sign - --timestamp=none "$helper"
-codesign --force --sign - --timestamp=none "$bundle"
+codesign --force --sign - --timestamp=none --entitlements "$root/Support/MKTownEditor.entitlements" "$bundle"
 
 rm -rf -- "$app"
 mv -- "$bundle" "$app"

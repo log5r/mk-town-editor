@@ -117,4 +117,6 @@ count
 
 初回と変更後の実行時には、画面で確認した内容を実行ごとの非公開の一時フォルダへコピーして実行します。作業ディレクトリもこの一時フォルダです。許可は元ファイルのパスと内容の SHA-256 に対応し、スクリプトが別途呼び出すプログラムや読み込むファイルは確認の対象外です。ファイルの変更やネットワーク通信も可能なので、呼び出し先を含めて信頼できるスクリプトだけを実行してください。ほかのアプリとの自動化では macOS が別途許可を求める場合があります。
 
+配布版の Hardened Runtime では、[Apple Events の権限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.automation.apple-events)と[使用目的の説明](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappleeventsusagedescription)を設定しています。スクリプトがほかのアプリを操作する際、macOS は対象のアプリごとに確認します。許可した内容は「システム設定」→「プライバシーとセキュリティ」→「オートメーション」で変更できます。
+
 App Sandbox を有効にする場合は、[子プロセスの権限](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/EnablingAppSandbox.html)に制限があるため、現在の一時コピーと `Process` による実行方式をそのまま利用できるとは限りません。Apple が用意する [NSUserUnixTask](https://developer.apple.com/documentation/foundation/nsuserunixtask) と [NSUserAppleScriptTask](https://developer.apple.com/documentation/foundation/nsuserapplescripttask) は、サンドボックスの外で利用者のスクリプトを実行します。この方式ではスクリプトを [Application Scripts フォルダ](https://developer.apple.com/documentation/foundation/filemanager/searchpathdirectory/applicationscriptsdirectory)に置く必要があり、サンドボックス内のアプリはそのフォルダに書き込めません。移行する場合は、実行前の内容確認と中止・時間制限の方法も再検討が必要です。

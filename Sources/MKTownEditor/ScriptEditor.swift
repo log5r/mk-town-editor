@@ -50,7 +50,8 @@ final class ScriptEditor {
             indices.upperBound.samePosition(in: source) != nil
     }
 
-    var selection: NSRange { model.textView?.editorSelectedRanges.first ?? model.selectedRange }
+    var selections: [NSRange] { model.textView?.editorSelectedRanges ?? model.selectedRanges }
+    var selection: NSRange { selections.first ?? model.selectedRange }
 
     var isEditable: Bool {
         guard !isDetached, canEdit(), window?.attachedSheet == nil else { return false }
@@ -89,11 +90,20 @@ final class ScriptEditor {
     }
 }
 
+/// Reopening with a different encoding creates a new document whose save count starts at zero.
+struct ScriptSaveRevision: Equatable {
+    let document: ObjectIdentifier
+    let count: Int
+
+    func isSave(after previous: Self?) -> Bool {
+        count > 0 && self != previous
+    }
+}
+
 /// The bindings are refreshed even when a tab is reassigned to a different folder or saved as.
 struct ScriptEditorRegistration: NSViewRepresentable {
     let model: MarkdownEditorModel
-    @Binding var source: String
-    let saveRevision: () -> Int
+    @Binding var document: MarkdownDocument
     let fileURL: URL?
     let canEdit: () -> Bool
     let revealSource: () -> Void
@@ -105,8 +115,11 @@ struct ScriptEditorRegistration: NSViewRepresentable {
     func updateNSView(_ view: RegistrationView, context: Context) {
         let editor = view.editor
         editor.boundURL = fileURL
-        editor.source = $source
-        view.saveRevision = saveRevision
+        editor.source = $document.text
+        view.saveRevision = {
+            ScriptSaveRevision(document: ObjectIdentifier(document.saveWhitespaceConfiguration),
+                               count: document.saveRevision)
+        }
         editor.undoManager = context.environment.undoManager
         editor.canEdit = canEdit
         editor.revealSource = revealSource
@@ -114,9 +127,9 @@ struct ScriptEditorRegistration: NSViewRepresentable {
 
     final class RegistrationView: NSView {
         let editor: ScriptEditor
-        var saveRevision: () -> Int = { 0 }
+        var saveRevision: (() -> ScriptSaveRevision)?
         var receive: (UserScript.Event, ScriptEditor) -> Void = { ScriptController.shared.receive($0, for: $1) }
-        private var lastRevision = 0
+        private var lastRevision: ScriptSaveRevision?
         private var observation: NSKeyValueObservation?
         private var opened = false
 
@@ -143,13 +156,14 @@ struct ScriptEditorRegistration: NSViewRepresentable {
                     opened = true
                     receive(.open, editor)
                 }
-                lastRevision = saveRevision()
+                lastRevision = saveRevision?()
                 // Serialization alone may fail to reach disk. Wait for AppKit to update the
                 // file date, and ignore external reloads that didn't serialize this document.
                 observation = document.observe(\.fileModificationDate) { [weak self] _, _ in
                     Task { @MainActor in
-                        guard let self, self.editor.window != nil, self.lastRevision != self.saveRevision() else { return }
-                        self.lastRevision = self.saveRevision()
+                        guard let self, self.editor.window != nil, let revision = self.saveRevision?(),
+                              revision.isSave(after: self.lastRevision) else { return }
+                        self.lastRevision = revision
                         self.receive(.save, self.editor)
                     }
                 }
@@ -167,7 +181,7 @@ struct ScriptEditorRegistration: NSViewRepresentable {
 struct ScriptInvocation {
     private weak var editor: ScriptEditor?
     private let original: String
-    private let range: NSRange
+    private let selections: [NSRange]
     private let fileURL: URL?
     private let output: UserScript.Output
     let input: String
@@ -178,13 +192,13 @@ struct ScriptInvocation {
         let source = editor?.text ?? ""
         original = output == .discard || output == .newDocument ? "" : source
         fileURL = editor?.fileURL
-        range = editor?.selection ?? NSRange(location: 0, length: 0)
+        selections = editor?.selections ?? []
+        let range = editor?.selection ?? NSRange(location: 0, length: 0)
         guard input == .none || editor != nil,
               output == .newDocument || output == .discard || editor?.isEditable == true else { return nil }
         if input == .selection || output == .insert || output == .replace {
-            guard let model = editor?.model,
-                  (model.textView?.editorSelectedRanges ?? model.selectedRanges).count == 1,
-                  model.textView?.hasMarkedText() != true, Range(range, in: source) != nil else { return nil }
+            guard selections.count == 1, editor?.model.textView?.hasMarkedText() != true,
+                  Range(range, in: source) != nil else { return nil }
         }
         switch input {
         case .selection: self.input = (source as NSString).substring(with: range)
@@ -202,14 +216,13 @@ struct ScriptInvocation {
             newDocument(result.stdout)
             return true
         case .replace, .insert, .append:
-            guard let editor, editor.fileURL == fileURL, editor.selection == range,
+            guard let editor, editor.fileURL == fileURL, editor.selections == selections,
                   MarkdownTextFormat.identicalText(editor.text, original) else { return false }
             let target: NSRange
             if output == .append {
                 target = NSRange(location: original.utf16.count, length: 0)
             } else {
-                guard (editor.model.textView?.editorSelectedRanges ?? editor.model.selectedRanges).count == 1
-                    else { return false }
+                guard let range = selections.first else { return false }
                 target = output == .insert ? NSRange(location: range.location, length: 0) : range
             }
             return editor.replace(target, with: result.stdout)

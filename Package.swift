@@ -33,7 +33,7 @@ let package = Package(
                 .product(name: "TreeSitterRuby", package: "tree-sitter-ruby")
             ],
             path: "Sources/MKTownEditor",
-            resources: [.process("Localizable.xcstrings"), .copy("Resources")]
+            resources: [.process("Localizable.xcstrings"), .process("InfoPlist.xcstrings"), .copy("Resources")]
         ),
         .testTarget(
             name: "MKTownEditorTests",
