@@ -29,6 +29,48 @@ struct PreviewNavigationTarget: Equatable {
     }
 }
 
+@MainActor @Observable
+final class PreviewNavigation {
+    private(set) var target: PreviewNavigationTarget?
+
+    func move(to location: Int, source: String) {
+        target = PreviewNavigationTarget(sourceLocation: location,
+            sequence: (target?.sequence ?? 0) + 1, source: source)
+    }
+}
+
+/// 移動先はここだけで読み、原文のスクロールでワークスペースやプレビュー本文を再構築しない。
+private struct PreviewNavigationModifier: ViewModifier {
+    let navigation: PreviewNavigation?
+    let proxy: ScrollViewProxy
+    let analysis: MarkdownAnalysis
+    let presentationIDs: [Int: String]
+    let index: PreviewScrollIndex?
+    let displayedSource: String
+    @State private var settledNavigationSequence: Int?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: navigation?.target, initial: true) { _, target in
+                applyNavigation(target, force: true)
+            }
+            .onChange(of: analysis.identity) { _, _ in
+                // 編集直後に古い表示で解決した移動は、新しい解析が届いたら一度だけ合わせ直す。
+                applyNavigation(navigation?.target, force: false)
+            }
+    }
+
+    private func applyNavigation(_ target: PreviewNavigationTarget?, force: Bool) {
+        guard let target, force || settledNavigationSequence != target.sequence else { return }
+        if let id = target.presentationID(in: analysis, presentationIDs: presentationIDs, index: index) {
+            proxy.scrollTo(id, anchor: .top)
+        }
+        if target.settles(afterAnalysisChange: !force, displayedSource: displayedSource) {
+            settledNavigationSequence = target.sequence
+        }
+    }
+}
+
 private struct PreviewBlockRow: Identifiable {
     let block: MarkdownBlock
     let id: String
@@ -42,14 +84,12 @@ struct MarkdownPreview: View {
     @ObservedObject private var localImages = LocalImageStore.shared
     @State private var citationCatalog = MarkdownCitationCatalog.empty
     @State private var inspectedImage: ImageInspectionItem?
-    /// 要求した原文に一致する表示で適用し終えた移動の番号。
-    @State private var settledNavigationSequence: Int?
     let markdown: String
     let documentContext: DocumentContext
     var onToggleTask: ((Int) -> Void)? = nil
     var snapshot: DocumentSnapshot?
     var usesSharedAnalysis = false
-    var navigationTarget: PreviewNavigationTarget?
+    var navigation: PreviewNavigation?
     var searchRange: NSRange?
     var onOpenHeading: ((String) -> Void)?
     var onOpenDocument: ((PreviewDocumentLink) -> Void)?
@@ -273,19 +313,9 @@ struct MarkdownPreview: View {
                     }
                     .coordinateSpace(name: "markdownPreview")
                     .focusable()
-                    .onAppear {
-                        applyNavigation(navigationTarget, force: true, proxy: proxy, analysis: analysis,
-                                        presentationIDs: presentationIDs, index: matchingSnapshot?.scrollIndex)
-                    }
-                    .onChange(of: navigationTarget) { _, target in
-                        applyNavigation(target, force: true, proxy: proxy, analysis: analysis,
-                                        presentationIDs: presentationIDs, index: matchingSnapshot?.scrollIndex)
-                    }
-                    .onChange(of: analysis.identity) { _, _ in
-                        // 編集直後の移動は古い表示で解決している。要求した原文の解析が届いたら一度だけ合わせ直す。
-                        applyNavigation(navigationTarget, force: false, proxy: proxy, analysis: analysis,
-                                        presentationIDs: presentationIDs, index: matchingSnapshot?.scrollIndex)
-                    }
+                    .modifier(PreviewNavigationModifier(navigation: navigation, proxy: proxy,
+                        analysis: analysis, presentationIDs: presentationIDs,
+                        index: matchingSnapshot?.scrollIndex, displayedSource: snapshot?.source ?? markdown))
                     .onPreferenceChange(PreviewBlockOriginsKey.self) { origins in
                         userScrollMonitor.record(origins: origins, identity: analysis.identity)
                     }
@@ -385,24 +415,10 @@ struct MarkdownPreview: View {
         }
     }
 
-    private var displayedSource: String { snapshot?.source ?? markdown }
-
     /// 表示中の本文が参照するローカル画像。スナップショットがない時は求めず、取り下げも行わない。
     private var localImagePaths: Set<String>? {
         guard let snapshot else { return nil }
         return LocalImageStore.localImagePaths(destinations: snapshot.imageDestinations, context: documentContext)
-    }
-
-    private func applyNavigation(_ target: PreviewNavigationTarget?, force: Bool, proxy: ScrollViewProxy,
-                                 analysis: MarkdownAnalysis, presentationIDs: [Int: String],
-                                 index: PreviewScrollIndex?) {
-        guard let target, force || settledNavigationSequence != target.sequence else { return }
-        if let id = target.presentationID(in: analysis, presentationIDs: presentationIDs, index: index) {
-            proxy.scrollTo(id, anchor: .top)
-        }
-        if target.settles(afterAnalysisChange: !force, displayedSource: displayedSource) {
-            settledNavigationSequence = target.sequence
-        }
     }
 
     private func reloadCitations(documentURL: URL?) async {
