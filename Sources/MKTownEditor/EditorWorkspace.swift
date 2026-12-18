@@ -1666,6 +1666,13 @@ struct EditorWorkspace: View {
     var body: some View {
         statisticsUpdatesView
         .background {
+            ScriptEditorRegistration(model: editorModel, source: $document.text,
+                                     saveRevision: { document.saveRevision }, fileURL: fileURL,
+                                     canEdit: { canEditDocument }, revealSource: {
+                if mode.wrappedValue == .preview { mode.wrappedValue = .editor }
+            })
+        }
+        .background {
             MixedNewlineOpeningPrompt(document: editableDocument, fileURL: fileURL,
                                       showingPrompt: $showingMixedNewlinePrompt, isReadOnly: isReadOnly)
         }

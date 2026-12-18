@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="MKTownEditor">
+    <suite name="MKTownEditor Suite" code="MKTw" description="Read and edit open Markdown documents.">
+        <command name="count" code="corecnte" description="Count open documents.">
+            <cocoa class="NSCountCommand"/>
+            <direct-parameter type="specifier"/>
+            <parameter name="each" code="kocl" type="type" optional="yes" hidden="yes">
+                <cocoa key="ObjectClass"/>
+            </parameter>
+            <result type="integer"/>
+        </command>
+        <command name="exists" code="coredoex" description="Check whether a document is open.">
+            <cocoa class="NSExistsCommand"/>
+            <direct-parameter type="any"/>
+            <result type="boolean"/>
+        </command>
+        <class name="application" code="capp" description="MKTownEditor.">
+            <cocoa class="NSApplication"/>
+            <element type="document" access="r">
+                <cocoa key="editorDocuments"/>
+            </element>
+        </class>
+        <class name="document" code="docu" description="An open document, in front-to-back order.">
+            <cocoa class="MKTownScriptDocument"/>
+            <property name="id" code="ID  " type="text" access="r" description="Identifier for the lifetime of the window.">
+                <cocoa key="uniqueID"/>
+            </property>
+            <property name="name" code="pnam" type="text" access="r"/>
+            <property name="path" code="ppth" type="text" description="POSIX path or an empty string if untitled. Set to an absolute path ending in .md to Save As a new file."/>
+            <property name="text" code="ctxt" type="text" description="The complete Markdown source, including unsaved changes."/>
+            <property name="selection" code="sele" type="text" description="Selected text. Set to replace the selection or insert at the caret."/>
+            <property name="selection range" code="MKsr" description="Zero-based UTF-16 offset and length as a pair of integers.">
+                <cocoa key="selectionRange"/>
+                <type type="integer" list="yes"/>
+            </property>
+            <property name="line number" code="MKln" type="integer" description="One-based line at the start of the selection. Set to move the caret.">
+                <cocoa key="lineNumber"/>
+            </property>
+            <property name="line text" code="MKlt" type="text" description="The current line without its line ending.">
+                <cocoa key="lineText"/>
+            </property>
+            <responds-to command="find text"><cocoa method="findText:"/></responds-to>
+            <responds-to command="replace text"><cocoa method="replaceText:"/></responds-to>
+            <responds-to command="go to line"><cocoa method="goToLine:"/></responds-to>
+            <responds-to command="export"><cocoa method="exportDocument:"/></responds-to>
+        </class>
+        <command name="find text" code="MKTwFind" description="Select the first literal match. Return false if not found.">
+            <direct-parameter type="document"/>
+            <parameter name="matching" code="MKmt" type="text"><cocoa key="match"/></parameter>
+            <result type="boolean"/>
+        </command>
+        <command name="replace text" code="MKTwRepl" description="Replace all literal matches and return the replacement count.">
+            <direct-parameter type="document"/>
+            <parameter name="matching" code="MKmt" type="text"><cocoa key="match"/></parameter>
+            <parameter name="using" code="MKus" type="text"><cocoa key="replacement"/></parameter>
+            <result type="integer"/>
+        </command>
+        <command name="go to line" code="MKTwGoLn" description="Move the caret to the start of a line.">
+            <direct-parameter type="document"/>
+            <parameter name="at" code="MKat" type="integer"><cocoa key="number"/></parameter>
+        </command>
+        <command name="export" code="MKTwExpt" description="Write the current contents to a new Markdown, plain text or HTML file.">
+            <direct-parameter type="document"/>
+            <parameter name="to" code="MKto" type="text" description="Absolute POSIX path ending in .md, .txt or .html.">
+                <cocoa key="destination"/>
+            </parameter>
+        </command>
+    </suite>
+</dictionary>

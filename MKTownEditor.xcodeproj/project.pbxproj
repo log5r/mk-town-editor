@@ -124,6 +124,7 @@
 		A1000000000000000000005E /* WorkspaceBatchExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000005E /* WorkspaceBatchExporter.swift */; };
 		A1000000000000000000005F /* EditorInvisibleCharacters.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000005F /* EditorInvisibleCharacters.swift */; };
 		A10000000000000000000060 /* EditorShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000060 /* EditorShortcuts.swift */; };
+		F12700000000000000000205 /* MKTownEditor.sdef in Resources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000105 /* MKTownEditor.sdef */; };
 		A10000000000000000000061 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000061 /* Localizable.xcstrings */; };
 		A10000000000000000000062 /* ExternalDocumentOpen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000062 /* ExternalDocumentOpen.swift */; };
 		A10000000000000000000063 /* MarkdownSafeHTML.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000063 /* MarkdownSafeHTML.swift */; };
@@ -175,6 +176,11 @@
 		A10000000000000000000097 /* GitCommitSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000096 /* GitCommitSheet.swift */; };
 		A10000000000000000000098 /* CloudFileStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000097 /* CloudFileStatus.swift */; };
 		A10000000000000000000099 /* CloudFileStatusSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000098 /* CloudFileStatusSheet.swift */; };
+		F12700000000000000000200 /* ScriptEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000100 /* ScriptEditor.swift */; };
+		F12700000000000000000201 /* UserScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000101 /* UserScript.swift */; };
+		F12700000000000000000202 /* UserScriptRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000102 /* UserScriptRunner.swift */; };
+		F12700000000000000000203 /* ScriptCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000103 /* ScriptCommands.swift */; };
+		F12700000000000000000204 /* EditorScripting.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000104 /* EditorScripting.swift */; };
 		A1000000000000000000009A /* AutomationDocumentWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000099 /* AutomationDocumentWriter.swift */; };
 		A1000000000000000000009B /* DeclarativeExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000009A /* DeclarativeExtension.swift */; };
 		A1000000000000000000009C /* Publication.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000009B /* Publication.swift */; };
@@ -279,6 +285,7 @@
 		A2000000000000000000000B /* MarkdownTextEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownTextEditor.swift; sourceTree = "<group>"; };
 		CC8E23C10537419482A54EC4 /* EditorHighlightMatching.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorHighlightMatching.swift; sourceTree = "<group>"; };
 		6739DCA126E944F39DC598EB /* EditorHighlightPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorHighlightPresentation.swift; sourceTree = "<group>"; };
+		F12700000000000000000105 /* MKTownEditor.sdef */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = MKTownEditor.sdef; sourceTree = "<group>"; };
 		A2000000000000000000000C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A2000000000000000000000D /* MKTownEditor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MKTownEditor.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000000000000000000000E /* MarkdownPositionMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownPositionMap.swift; sourceTree = "<group>"; };
@@ -417,6 +424,11 @@
 		A20000000000000000000096 /* GitCommitSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitCommitSheet.swift; sourceTree = "<group>"; };
 		A20000000000000000000097 /* CloudFileStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudFileStatus.swift; sourceTree = "<group>"; };
 		A20000000000000000000098 /* CloudFileStatusSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudFileStatusSheet.swift; sourceTree = "<group>"; };
+		F12700000000000000000100 /* ScriptEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptEditor.swift; sourceTree = "<group>"; };
+		F12700000000000000000101 /* UserScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserScript.swift; sourceTree = "<group>"; };
+		F12700000000000000000102 /* UserScriptRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserScriptRunner.swift; sourceTree = "<group>"; };
+		F12700000000000000000103 /* ScriptCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptCommands.swift; sourceTree = "<group>"; };
+		F12700000000000000000104 /* EditorScripting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorScripting.swift; sourceTree = "<group>"; };
 		A20000000000000000000099 /* AutomationDocumentWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationDocumentWriter.swift; sourceTree = "<group>"; };
 		A2000000000000000000009A /* DeclarativeExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeclarativeExtension.swift; sourceTree = "<group>"; };
 		A2000000000000000000009B /* Publication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Publication.swift; sourceTree = "<group>"; };
@@ -685,6 +697,11 @@
 				A20000000000000000000096 /* GitCommitSheet.swift */,
 				A20000000000000000000097 /* CloudFileStatus.swift */,
 				A20000000000000000000098 /* CloudFileStatusSheet.swift */,
+				F12700000000000000000100 /* ScriptEditor.swift */,
+				F12700000000000000000101 /* UserScript.swift */,
+				F12700000000000000000102 /* UserScriptRunner.swift */,
+				F12700000000000000000103 /* ScriptCommands.swift */,
+				F12700000000000000000104 /* EditorScripting.swift */,
 				A20000000000000000000099 /* AutomationDocumentWriter.swift */,
 				A2000000000000000000009A /* DeclarativeExtension.swift */,
 				A2000000000000000000009B /* Publication.swift */,
@@ -703,6 +720,7 @@
 			isa = PBXGroup;
 			children = (
 				A200000000000000000000B3 /* Signing.xcconfig */,
+				F12700000000000000000105 /* MKTownEditor.sdef */,
 				A2000000000000000000000C /* Info.plist */,
 				A200000000000000000000B0 /* AppIcon.icon */,
 				96FC794F210D3D1903908AC7 /* Mobile-Info.plist */,
@@ -947,6 +965,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F12700000000000000000205 /* MKTownEditor.sdef in Resources */,
 				A10000000000000000000061 /* Localizable.xcstrings in Resources */,
 				A10000000000000000000089 /* Resources/mermaid.min.js in Resources */,
 				A1000000000000000000008A /* Resources/Mermaid-LICENSE.txt in Resources */,
@@ -1168,6 +1187,11 @@
 				A10000000000000000000097 /* GitCommitSheet.swift in Sources */,
 				A10000000000000000000098 /* CloudFileStatus.swift in Sources */,
 				A10000000000000000000099 /* CloudFileStatusSheet.swift in Sources */,
+				F12700000000000000000200 /* ScriptEditor.swift in Sources */,
+				F12700000000000000000201 /* UserScript.swift in Sources */,
+				F12700000000000000000202 /* UserScriptRunner.swift in Sources */,
+				F12700000000000000000203 /* ScriptCommands.swift in Sources */,
+				F12700000000000000000204 /* EditorScripting.swift in Sources */,
 				A1000000000000000000009A /* AutomationDocumentWriter.swift in Sources */,
 				A1000000000000000000009B /* DeclarativeExtension.swift in Sources */,
 				A1000000000000000000009C /* Publication.swift in Sources */,

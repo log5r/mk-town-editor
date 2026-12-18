@@ -1,6 +1,276 @@
 {
   "sourceLanguage" : "ja",
   "strings" : {
+    "スクリプトの場所、実行権限、ファイル形式を確認してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the script’s location, execute permissions, and file format."
+          }
+        }
+      }
+    },
+    "スクリプトの @input、@output、@event の指定を確認してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the script’s @input, @output, and @event directives."
+          }
+        }
+      }
+    },
+    "スクリプトによる編集" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script Edit"
+          }
+        }
+      }
+    },
+    "スクリプト" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scripts"
+          }
+        }
+      }
+    },
+    "スクリプトフォルダを開く" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Scripts Folder"
+          }
+        }
+      }
+    },
+    "スクリプトを再読み込み" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload Scripts"
+          }
+        }
+      }
+    },
+    "スクリプトを中止" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Script"
+          }
+        }
+      }
+    },
+    "実行ログを表示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Script Log"
+          }
+        }
+      }
+    },
+    "自動実行の許可をすべて取り消す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoke All Automatic Script Permissions"
+          }
+        }
+      }
+    },
+    "実行ログはありません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no script log yet."
+          }
+        }
+      }
+    },
+    "書類と選択範囲を確認してください。書き込むには編集を許可してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check the document and selection. Allow editing to write to the document."
+          }
+        }
+      }
+    },
+    "「%@」を実行しますか？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run “%@”?"
+          }
+        }
+      }
+    },
+    "スクリプトはファイルの変更や外部への送信ができます。内容と実行元を確認し、信頼できる場合のみ実行してください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scripts can change files and send data to others. Review the code and its location. Only run scripts you trust."
+          }
+        }
+      }
+    },
+    "今後、書類を開くたびに自動実行する" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run automatically whenever a document opens"
+          }
+        }
+      }
+    },
+    "今後、書類を保存するたびに自動実行する（自動保存を含む）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run automatically whenever a document is saved, including autosaves"
+          }
+        }
+      }
+    },
+    "実行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run"
+          }
+        }
+      }
+    },
+    "「%@」を実行中…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running “%@”…"
+          }
+        }
+      }
+    },
+    "制限時間の30秒を超えました。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The script exceeded the 30-second time limit."
+          }
+        }
+      }
+    },
+    "スクリプトを中止しました。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The script was stopped."
+          }
+        }
+      }
+    },
+    "標準出力をUTF-8で読み取れません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard output isn’t valid UTF-8."
+          }
+        }
+      }
+    },
+    "スクリプトの出力が上限を超えました。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The script exceeded the output limit."
+          }
+        }
+      }
+    },
+    "スクリプトの実行に失敗しました。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The script failed."
+          }
+        }
+      }
+    },
+    "書類または選択範囲が変わったため、出力を反映できませんでした。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The document or selection changed. The output couldn’t be applied."
+          }
+        }
+      }
+    },
+    "スクリプトの実行が完了しました。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The script completed successfully."
+          }
+        }
+      }
+    },
+    "終了コード（シグナル終了時はその番号） %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exit code or signal number %lld"
+          }
+        }
+      }
+    },
+    "標準エラー出力" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard Error"
+          }
+        }
+      }
+    },
+    "スクリプトの実行ログ" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script Log"
+          }
+        }
+      }
+    },
     "移動は完了しましたが、スナップショット履歴を移行できませんでした" : {
       "localizations" : {
         "en" : {
