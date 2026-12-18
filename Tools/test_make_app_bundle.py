@@ -93,6 +93,22 @@ class MakeAppBundleTests(unittest.TestCase):
         self.assertEqual(info["CFBundleDevelopmentRegion"], catalog["sourceLanguage"])
         self.assertEqual(info["NSServices"][0]["NSPortName"], info["CFBundleName"])
         self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["mktowneditor"])
+        self.assertTrue(info["NSAppleScriptEnabled"])
+        usage = "NSAppleEventsUsageDescription"
+        messages = json.loads((REPOSITORY / "Sources" / "MKTownEditor" / "InfoPlist.xcstrings").read_text())
+        localizations = messages["strings"][usage]["localizations"]
+        self.assertEqual(info[usage], localizations["ja"]["stringUnit"]["value"])
+        self.assertTrue(localizations["en"]["stringUnit"]["value"])
+        entitlement = "com.apple.security.automation.apple-events"
+        expected = plistlib.loads((REPOSITORY / settings["CODE_SIGN_ENTITLEMENTS"]).read_bytes())
+        actual = subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", str(self.app)],
+                                         stderr=subprocess.PIPE)
+        self.assertTrue(expected[entitlement])
+        self.assertTrue(plistlib.loads(actual)[entitlement])
+        dictionary = info["OSAScriptingDefinition"]
+        self.assertEqual(dictionary, "MKTownEditor.sdef")
+        self.assertEqual((self.app / "Contents" / "Resources" / dictionary).read_bytes(),
+                         (REPOSITORY / "Support" / dictionary).read_bytes())
         self.assertIn("NSLocalNetworkUsageDescription", info)
         self.assertEqual((self.app / "Contents" / "PkgInfo").read_text(), "APPL????")
 
@@ -102,7 +118,7 @@ class MakeAppBundleTests(unittest.TestCase):
         self.assertTrue(os.access(executable, os.X_OK))
         resources = self.app / "Contents" / "Resources"
         self.assertEqual(sorted(path.name for path in resources.iterdir()),
-                         ["AppIcon.icns", "Assets.car", "MKTownEditor_MKTownEditor.bundle",
+                         ["AppIcon.icns", "Assets.car", "MKTownEditor.sdef", "MKTownEditor_MKTownEditor.bundle",
                           "SwiftMath_SwiftMath.bundle", "en.lproj"])
         self.assertEqual(
             (resources / "SwiftMath_SwiftMath.bundle" / "Contents" / "Resources" / "resource.txt")

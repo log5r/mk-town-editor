@@ -30,6 +30,7 @@ struct MKTownEditorApp: App {
         .commands {
             MarkdownCommands(settingsStore: settingsStore, coordinator: coordinator)
             FileOpenCommands(coordinator: coordinator, library: coordinator.library)
+            ScriptCommands(controller: .shared)
             ToolbarCommands()
         }
         Settings {

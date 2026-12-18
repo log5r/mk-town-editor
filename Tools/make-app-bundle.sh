@@ -117,6 +117,8 @@ for localization in "${localizations[@]}"; do
         "$bundle/Contents/Info.plist"
 done
 
+cp -- "$root/Support/MKTownEditor.sdef" "$bundle/Contents/Resources/"
+
 # Match the app's architectures so the command runs wherever this bundle does.
 sdk_path=$(xcrun --sdk macosx --show-sdk-path)
 architectures=$(xcrun lipo -archs "$products/$executable_name")
@@ -134,7 +136,7 @@ else
     xcrun lipo -create "${helper_slices[@]}" -output "$helper"
 fi
 codesign --force --sign - --timestamp=none "$helper"
-codesign --force --sign - --timestamp=none "$bundle"
+codesign --force --sign - --timestamp=none --entitlements "$root/Support/MKTownEditor.entitlements" "$bundle"
 
 rm -rf -- "$app"
 mv -- "$bundle" "$app"

@@ -1,0 +1,23 @@
+{
+  "sourceLanguage" : "ja",
+  "strings" : {
+    "NSAppleEventsUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow scripts you approve in the Scripts menu to control this app and exchange data with it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「スクリプト」メニューで許可したスクリプトが、このアプリを操作してデータをやり取りするために使用します。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
