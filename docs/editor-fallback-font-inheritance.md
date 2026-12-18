@@ -31,7 +31,7 @@
 `MarkdownTextEditor.swift` の `NSTextView` の拡張に、置換文字に付ける属性を決める関数を2つ追加した。どちらも `NSAttributedString` で置き換え、記号には本文フォントを付ける。日本語には、レイアウトのときの補正で改めて代替フォントが付く。
 
 - `replaceEditorCharacters(in:with:)`（編集コマンドの2つの `perform` が使う）: 文字列で置き換えたときと同じく、置換範囲の先頭の文字（範囲が空なら直前の文字）の属性を引き継ぐ。そのうえで、フォントを入力属性のフォント（本文フォント）に替え、段落スタイルを挿入先の段落の先頭の文字のものにする。本文が空のときは引き継ぐ文字がないので、キー入力と同じく入力属性を付ける。
-- `replaceEditorText(with:)`（`updateNSView` の外部変更の反映が使う）: 本文フォントと文字色だけを付ける。開いたとき（`makeNSView` の `textView.string = text` の後に `textView.font` と `textView.textColor` を設定する経路）と同じ属性になる。
+- `replaceEditorText(with:)` は本文フォントと文字色だけを付ける。外部変更の反映（`updateNSView`）と[書類を開いたときの初期表示](workspace-browsing-performance.md)（`makeNSView`）で共通に使う。
 
 本文フォントには `textView.font` ではなく入力属性の `.font` を使う。プレーンテキストの `NSTextView` の入力属性は、日本語の後でも本文フォントのままである。一方 `textView.font` は先頭の文字のフォントを返すので、先頭が日本語の文書ではヒラギノになる。入力属性は IME の変換中（マーク付きテキストがある間）に代替フォントになることがある。呼び出し元はすべて `hasMarkedText()` が偽であることを確認してから置き換える。
 

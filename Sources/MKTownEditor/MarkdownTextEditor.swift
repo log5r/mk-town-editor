@@ -55,7 +55,6 @@ struct MarkdownTextEditor: NSViewRepresentable {
         textView.placeholder = String(localized: "Markdown で書き始めましょう。")
         textView.layoutManager?.delegate = textView
         textView.delegate = context.coordinator
-        textView.string = text
         textView.isRichText = false
         textView.updateEditorEditability(isEditable)
         textView.isSelectable = true
@@ -66,7 +65,6 @@ struct MarkdownTextEditor: NSViewRepresentable {
         textView.whitespaceOptions = whitespaceOptions
         textView.whitespaceTabWidth = textStyle.tabWidth
         textView.documentFormat = document?.wrappedValue.format ?? MarkdownTextFormat()
-        textView.refreshInvisibles()
         context.coordinator.appliedTextStyle = textStyle
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
@@ -75,6 +73,10 @@ struct MarkdownTextEditor: NSViewRepresentable {
         scrollView.documentView = textView
         textView.pageGuideColumn = layoutOptions.showsPageGuide ? layoutOptions.pageGuideColumn : nil
         layoutOptions.apply(to: textView, in: scrollView)
+        // スクロールビューに組み込む前に本文があると、フォントや余白の設定と
+        // 再描画の要求で、表示幅が決まる前に全文が同期レイアウトされる。
+        textView.replaceEditorText(with: text)
+        textView.refreshInvisibles()
         scrollView.applyScrollPastEnd(layoutOptions)
         scrollView.onLayout = { [weak textView, weak scrollView, weak coordinator = context.coordinator] in
             guard let textView, let scrollView, let coordinator,

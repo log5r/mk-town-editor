@@ -5,6 +5,48 @@ import XCTest
 
 @MainActor
 final class EditorDisplayLayoutTests: XCTestCase {
+    func testReadOnlyEditorDoesNotLayOutEntireDocumentBeforeReceivingWidth() throws {
+        let source = String(repeating: "## 節 日本語の本文を折り返す。[[ノート]]\n", count: 600)
+        let model = MarkdownEditorModel()
+        // 表示幅が決まるとレイアウトは無効になるので、作成中の進捗を記録する。
+        var laidOutBeforeSizing: [ObjectIdentifier: Int] = [:]
+        let observation = NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification)
+            .sink { notification in
+                guard let view = notification.object as? EditorTextView,
+                      let manager = view.layoutManager else { return }
+                let id = ObjectIdentifier(view)
+                let offset = view.frame.width == 0 ? manager.firstUnlaidCharacterIndex() : 0
+                laidOutBeforeSizing[id] = max(laidOutBeforeSizing[id, default: 0], offset)
+            }
+        defer { observation.cancel() }
+        let host = NSHostingView(rootView: MarkdownTextEditor(text: .constant(source), model: model,
+            usesSharedAnalysis: true, isEditable: false))
+        let window = makeWindow(host)
+        defer { window.contentView = nil }
+        let editor = try XCTUnwrap(model.textView as? EditorTextView)
+        let offset = try XCTUnwrap(laidOutBeforeSizing[ObjectIdentifier(editor)])
+        XCTAssertLessThan(offset, source.utf16.count)
+        XCTAssertEqual(editor.string, source)
+        XCTAssertFalse(editor.isEditable)
+        XCTAssertTrue(editor.isSelectable)
+        let end = NSRange(location: source.utf16.count - 4, length: 3)
+        model.selectAndReveal(end)
+        XCTAssertEqual(editor.selectedRange(), end)
+        XCTAssertGreaterThan(editor.visibleRect.minY, 0)
+    }
+
+    func testReopeningEditorRestoresScrollBeyondInitialViewport() throws {
+        let source = String(repeating: "日本語の本文\n", count: 600)
+        let model = MarkdownEditorModel()
+        model.restorePosition(selection: NSRange(location: 0, length: 0), scrollY: 1_200)
+        let host = NSHostingView(rootView: MarkdownTextEditor(text: .constant(source), model: model,
+            usesSharedAnalysis: true, isEditable: false))
+        let window = makeWindow(host)
+        defer { window.contentView = nil }
+        let scroll = try XCTUnwrap(model.textView?.enclosingScrollView)
+        XCTAssertEqual(scroll.contentView.bounds.minY, 1_200, accuracy: 1)
+    }
+
     func testPageGuideFollowsBodyFontAndRemainsReachableWithoutWrapping() throws {
         let source = "全角と ASCII"
         let model = MarkdownEditorModel()
