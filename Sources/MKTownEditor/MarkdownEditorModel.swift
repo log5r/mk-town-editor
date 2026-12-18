@@ -438,7 +438,16 @@ final class MarkdownEditorModel: ObservableObject {
             state.revealsSelectionOnAttach = false
             view.scrollRangeToVisible(view.selectedRange())
         } else {
-            scrollView.contentView.scroll(to: state?.scrollOrigin ?? scrollOrigin)
+            let origin = state?.scrollOrigin ?? scrollOrigin
+            let viewport = NSRect(origin: origin, size: scrollView.contentView.bounds.size)
+            // 初期表示では未配置の行がビューの高さに含まれない。スクロール位置が
+            // 現在の高さで切り詰められないよう、復元先までの行を先に配置する。
+            if origin.y > 0, viewport.maxY > view.bounds.maxY, !viewport.isEmpty,
+               let container = view.textContainer, let manager = view.layoutManager {
+                manager.ensureLayout(forBoundingRect: viewport.offsetBy(dx: -view.textContainerOrigin.x,
+                    dy: -view.textContainerOrigin.y), in: container)
+            }
+            scrollView.contentView.scroll(to: origin)
         }
         scrollView.reflectScrolledClipView(scrollView.contentView)
         if textView === view {
