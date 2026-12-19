@@ -801,7 +801,7 @@ enum MarkdownRenderer {
         return result as String
     }
 
-    nonisolated private static func referenceMatches(
+    nonisolated fileprivate static func referenceMatches(
         in markdown: String, using references: [String: MarkdownReference]
     ) -> [(match: NSTextCheckingResult, label: String, reference: MarkdownReference)] {
         guard !references.isEmpty else { return [] }
@@ -927,6 +927,22 @@ struct MarkdownImageLayout {
 
     private static let widthExpression = try! NSRegularExpression(
         pattern: #"^\{width=([1-9][0-9]{0,3})(?:px)?\}"#)
+
+    /// The source range includes the optional width so extraction never splits it from its image.
+    static func image(at location: Int, in line: String, references: [String: MarkdownReference])
+        -> (destination: String, range: NSRange)? {
+        let inline = MarkdownLinkSyntax.inlineLinks(in: line).filter(\.isImage).map { ($0.destination, $0.range) }
+        let referenced = MarkdownRenderer.referenceMatches(in: line, using: references)
+            .filter { $0.match.range(at: 1).length > 0 }
+            .map { ($0.reference.destination, $0.match.range) }
+        for (destination, link) in inline + referenced {
+            let suffix = NSRange(location: NSMaxRange(link), length: line.utf16.count - NSMaxRange(link))
+            let width = widthExpression.firstMatch(in: line, range: suffix)?.range.length ?? 0
+            let range = NSRange(location: link.location, length: link.length + width)
+            if NSLocationInRange(location, range) { return (destination, range) }
+        }
+        return nil
+    }
 
     static func parse(_ markdown: String) -> Self {
         let source = markdown as NSString

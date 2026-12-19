@@ -1751,6 +1751,7 @@ final class EditorTextView: NSTextView {
     var onImageDrop: ((URL, Int) -> Void)?
     var onImagePaste: ((Data) -> Void)?
     var imagePasteboard: NSPasteboard = .general
+    private var cameraTarget: ImageImportTarget?
     var hoverDocumentContext = DocumentContext(fileURL: nil)
     var loadsExternalLinkPreviews = false
     private let linkHover = MarkdownLinkHoverPopover()
@@ -3130,6 +3131,31 @@ final class EditorTextView: NSTextView {
         super.paste(sender)
     }
 
+    var canImportImage: Bool {
+        guard let model = commandModel else { return false }
+        return model.textView === self && model.canExecuteCommand && model.imageImport == nil
+    }
+
+    // AppKit uses this requestor both for the Edit menu and to populate the standard
+    // contextual menu. Capture the insertion point before the device returns its scan.
+    override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?,
+                                 returnType: NSPasteboard.PasteboardType?) -> Any? {
+        guard sendType == nil, let returnType, ImageImportSource.supports(returnType) else {
+            return super.validRequestor(forSendType: sendType, returnType: returnType)
+        }
+        cameraTarget = canImportImage ? ImageImportTarget(self) : nil
+        return cameraTarget == nil ? nil : self
+    }
+
+    override func readSelection(from pboard: NSPasteboard) -> Bool {
+        guard pboard.types?.contains(where: { ImageImportSource.supports($0) }) == true else {
+            return super.readSelection(from: pboard)
+        }
+        defer { cameraTarget = nil }
+        guard canImportImage, let cameraTarget else { return false }
+        return beginImageImport(from: pboard, isCamera: true, target: cameraTarget)
+    }
+
     // Paste and Match Style, plain-text drag and drop, and the standard paste
     // fallback use the same LF buffer as keyboard paste.
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
@@ -3489,11 +3515,20 @@ final class EditorTextView: NSTextView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        makeMarkdownMenu(baseMenu: super.menu(for: event))
+        makeMarkdownMenu(baseMenu: super.menu(for: event), at: dropInsertionLocation(for: event.locationInWindow))
     }
 
-    func makeMarkdownMenu(baseMenu: NSMenu?) -> NSMenu {
+    func makeMarkdownMenu(baseMenu: NSMenu?, at location: Int? = nil) -> NSMenu {
         let menu = (baseMenu?.copy() as? NSMenu) ?? NSMenu()
+        if let image = localImage(at: location ?? selectedRange().location) {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            let extract = NSMenuItem(title: String(localized: "この画像からテキストを取り出す…"),
+                                     action: #selector(extractImageText(_:)), keyEquivalent: "")
+            extract.target = self
+            extract.representedObject = image
+            extract.isEnabled = canImportImage
+            menu.addItem(extract)
+        }
         if isEditable, selectedRange().length > 0,
            let value = imagePasteboard.string(forType: .string),
            MarkdownURLPaste.validURL(value) != nil {
@@ -3534,6 +3569,36 @@ final class EditorTextView: NSTextView {
         return menu
     }
 
+    private struct LocalImage {
+        let destination: String
+        let insertionLocation: Int
+        let revision: Int
+        let documentURL: URL?
+    }
+
+    private func localImage(at location: Int) -> LocalImage? {
+        guard let model = commandModel, hoverDocumentContext.directoryURL != nil,
+              (0..<sourceText.utf16.count).contains(location) else { return nil }
+        let lineRange = (sourceText as NSString).lineRange(for: NSRange(location: location, length: 0))
+        guard (sourceText as NSString).substring(with: lineRange).contains("![") else { return nil }
+        let snapshot = model.matchingSnapshot
+        guard !model.usesSharedAnalysis || snapshot != nil else { return nil }
+        let analysis = snapshot?.analysis ?? MarkdownAnalysis(sourceText, dialect: model.markdownDialect)
+        let visible = MarkdownSafeHTML.resourceText(in: sourceText, analysis: analysis)
+        let line = (visible.text as NSString).substring(with: lineRange)
+        guard let image = MarkdownImageLayout.image(at: location - lineRange.location, in: line,
+                                                    references: visible.references),
+              hoverDocumentContext.resolveLocalResource(image.destination) != nil else { return nil }
+        return LocalImage(destination: image.destination, insertionLocation: lineRange.location + NSMaxRange(image.range),
+                          revision: sourceRevision, documentURL: hoverDocumentContext.fileURL)
+    }
+
+    @objc private func extractImageText(_ item: NSMenuItem) {
+        guard canImportImage, let image = item.representedObject as? LocalImage,
+              image.revision == sourceRevision, image.documentURL == hoverDocumentContext.fileURL else { return }
+        beginImageImport(destination: image.destination, insertionLocation: image.insertionLocation)
+    }
+
     private func add(_ command: EditorCommand, to menu: NSMenu) {
         let item = NSMenuItem(title: command.title, action: #selector(performMarkdownCommand(_:)), keyEquivalent: "")
         item.target = self
@@ -3545,6 +3610,7 @@ final class EditorTextView: NSTextView {
     /// Menus validate their items again just before showing them, so availability must come from here.
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let available = clipboardAvailability(for: menuItem.action) { return available }
+        if menuItem.action == #selector(extractImageText(_:)) { return canImportImage }
         if menuItem.action == #selector(performMarkdownCommand(_:)) {
             guard let command = menuItem.representedObject as? EditorCommand else { return false }
             return command.canExecute(in: commandModel)

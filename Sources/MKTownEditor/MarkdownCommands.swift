@@ -373,6 +373,14 @@ struct MarkdownCommands: Commands {
             Button("HTML・RTFとしてコピー") { copyRichAction?() }
                 .disabled(copyRichAction == nil || editorModel?.hasActiveEditor != true ||
                           !editorHasTextSelection)
+            Divider()
+            Button(ContinuityCameraMenu.title) {}.disabled(true)
+            Button("連係カメラの利用条件…") { ContinuityCameraMenu.showRequirements() }
+            Button("クリップボードの画像からテキストを取り出す…") {
+                guard let editor = editorModel?.textView as? EditorTextView, editor.canImportImage else { return }
+                editor.beginImageImport(from: editor.imagePasteboard, isCamera: false)
+            }
+            .disabled((editorModel?.textView as? EditorTextView)?.canImportImage != true)
         }
         CommandMenu("移動") {
             Button("戻る") { navigationHistoryActions?.goBack() }

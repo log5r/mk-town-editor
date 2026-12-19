@@ -1,6 +1,276 @@
 {
   "sourceLanguage" : "ja",
   "strings" : {
+    "iPhoneまたはiPadから挿入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import from iPhone or iPad"
+          }
+        }
+      }
+    },
+    "クリップボードの画像からテキストを取り出す…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extract Text from Clipboard Image…"
+          }
+        }
+      }
+    },
+    "この画像からテキストを取り出す…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extract Text from This Image…"
+          }
+        }
+      }
+    },
+    "連係カメラの利用条件…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuity Camera Requirements…"
+          }
+        }
+      }
+    },
+    "連係カメラの利用条件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuity Camera Requirements"
+          }
+        }
+      }
+    },
+    "撮影やスキャンができないときは、近くのiPhoneまたはiPadとこのMacの両方でWi-FiとBluetoothをオンにし、2ファクタ認証を使って同じApple Accountにサインインしてください。本文の挿入位置を選んでから、もう一度お試しください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you can’t take a photo or scan a document, turn on Wi-Fi and Bluetooth on both this Mac and a nearby iPhone or iPad. Sign in to the same Apple Account with two-factor authentication on both devices. Choose an insertion point in the editor and try again."
+          }
+        }
+      }
+    },
+    "クリップボードに読み込める画像がありません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The clipboard doesn’t contain a supported image."
+          }
+        }
+      }
+    },
+    "文書の画像を読み込めませんでした。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t read the image in the document."
+          }
+        }
+      }
+    },
+    "本文で挿入位置を選んでください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose an insertion point in the document."
+          }
+        }
+      }
+    },
+    "この位置で続ける" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue Here"
+          }
+        }
+      }
+    },
+    "編集できる本文で挿入位置を1か所選んでください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose one insertion point in an editable document."
+          }
+        }
+      }
+    },
+    "画像から挿入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insert from Image"
+          }
+        }
+      }
+    },
+    "文字認識はこのMacで行います。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text recognition runs on this Mac."
+          }
+        }
+      }
+    },
+    "認識結果" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recognized Text"
+          }
+        }
+      }
+    },
+    "処理中（%lld / %lld）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Processing %lld of %lld"
+          }
+        }
+      }
+    },
+    "本文または編集状態が変わりました。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The document or its editing state has changed."
+          }
+        }
+      }
+    },
+    "挿入位置を選び直す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a New Insertion Point"
+          }
+        }
+      }
+    },
+    "このMacでは日本語と英語の文字認識を利用できません。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Japanese and English text recognition is unavailable on this Mac."
+          }
+        }
+      }
+    },
+    "テキストを取り出す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extract Text"
+          }
+        }
+      }
+    },
+    "すべてを挿入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insert All"
+          }
+        }
+      }
+    },
+    "選択部分を挿入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insert Selection"
+          }
+        }
+      }
+    },
+    "書類を保存すると、選んだ画像を添付フォルダに保存して挿入します。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After you save the document, the selected images will be saved in the attachments folder and inserted into the document."
+          }
+        }
+      }
+    },
+    "ページ %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Page %lld"
+          }
+        }
+      }
+    },
+    "原画像" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Original Image"
+          }
+        }
+      }
+    },
+    "拡大" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zoom In"
+          }
+        }
+      }
+    },
+    "文字が見つかりませんでした。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No text found."
+          }
+        }
+      }
+    },
+    "文字を認識できませんでした。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t recognize text in this image."
+          }
+        }
+      }
+    },
     "スクリプトの場所、実行権限、ファイル形式を確認してください。" : {
       "localizations" : {
         "en" : {
