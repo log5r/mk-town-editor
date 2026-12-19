@@ -93,6 +93,13 @@ class WorkflowConfigurationTests(unittest.TestCase):
             names.append(upload["with"]["name"])
         self.assertEqual(len(names), len(set(names)))
 
+    def test_real_image_recognition_is_required_on_a_separate_runner(self):
+        jobs = self.workflow("ci.yml")["jobs"]
+        live = jobs["live-text"]
+        self.assertNotEqual(live["runs-on"], jobs["unit-tests"]["runs-on"])
+        self.assertEqual(live["env"]["MKTOWN_REQUIRE_LIVE_TEXT"], "1")
+        self.assertTrue(any("bash Tools/test-live-text.sh" in step.get("run", "") for step in live["steps"]))
+
 
 class CIScriptTests(unittest.TestCase):
     def setUp(self):

@@ -538,6 +538,23 @@ struct ImageTransformOptions: Sendable {
 struct ImportedImage: Sendable {
     let relativePath: String
     let createdFileURL: URL?
+    private let identity: WorkspaceMovePlan.ItemIdentity?
+    private let metadata: WorkspaceFileMetadata?
+
+    init(relativePath: String, createdFileURL: URL?) {
+        self.relativePath = relativePath
+        self.createdFileURL = createdFileURL
+        identity = createdFileURL.flatMap { try? WorkspaceMovePlan.ItemIdentity($0) }
+        metadata = createdFileURL.flatMap { try? WorkspaceFileMetadata(url: $0) }
+    }
+
+    /// A scan can span several pages. Another process may already have edited or replaced one.
+    fileprivate var unchangedFileURL: URL? {
+        guard let url = createdFileURL, let identity, let metadata,
+              (try? WorkspaceMovePlan.ItemIdentity(url)) == identity,
+              (try? WorkspaceFileMetadata(url: url)) == metadata else { return nil }
+        return url
+    }
 }
 
 enum ImageResourceError: LocalizedError, Equatable {
@@ -712,12 +729,19 @@ struct ImageResourceManager {
 
     func savePastedImage(_ data: Data, for context: DocumentContext,
                          now: Date = Date()) throws -> ImportedImage {
-        guard let directoryURL = context.directoryURL else { throw ImageResourceError.unsavedDocument }
+        guard context.directoryURL != nil else { throw ImageResourceError.unsavedDocument }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) > 0,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw ImageResourceError.invalidImage
         }
+        return try savePastedImage(image, for: context, now: now)
+    }
+
+    /// Encode just the oriented pixels. Never copy the capture's EXIF or GPS dictionaries.
+    func savePastedImage(_ image: CGImage, for context: DocumentContext,
+                         now: Date = Date()) throws -> ImportedImage {
+        guard let directoryURL = context.directoryURL else { throw ImageResourceError.unsavedDocument }
         let encoded = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(encoded, "public.png" as CFString, 1, nil) else {
             throw ImageResourceError.invalidImage
@@ -781,7 +805,7 @@ struct ImageResourceManager {
     }
 
     func rollback(_ imported: ImportedImage) {
-        guard let createdFileURL = imported.createdFileURL else { return }
+        guard let createdFileURL = imported.unchangedFileURL else { return }
         try? fileManager.removeItem(at: createdFileURL)
     }
 }

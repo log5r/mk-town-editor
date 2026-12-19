@@ -527,6 +527,11 @@ struct EditorWorkspace: View {
                 .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 320)
         } detail: {
             VStack(spacing: 0) {
+                if let session = editorModel.imageImport {
+                    ImageImportPresentation(session: session, model: editorModel,
+                                            fileURL: fileURL, canApply: canApplyEdit)
+                        .id(session.id)
+                }
                 editorContent
                 if !focusMode.isActive {
                     Divider()

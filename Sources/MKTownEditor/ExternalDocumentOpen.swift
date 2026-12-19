@@ -319,6 +319,7 @@ final class ExternalDocumentOpenTracker: NSObject {
 @MainActor
 final class ExternalDocumentOpenAppDelegate: NSObject, NSApplicationDelegate {
     private let selectionService = MarkdownSelectionService()
+    private let cameraMenu = ContinuityCameraMenu()
     private let activation = ApplicationActivation()
     private let application: () -> ActivationPolicyControlling
 
@@ -341,6 +342,7 @@ final class ExternalDocumentOpenAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         activation.applicationWillFinishLaunching(application())
+        cameraMenu.install(in: (notification.object as? NSApplication)?.mainMenu)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

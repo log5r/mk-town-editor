@@ -87,6 +87,8 @@ Xcodeでペアリング済みのiPhone・iPadには、ターミナルからも�
 4. 複数のノートを扱う場合は、「ファイル」→「フォルダを開く…」を選びます。フォルダごとに専用のウインドウが開き、サイドバーのファイルツリーで選んだ書類は同じウインドウのタブになります。書類を開いていない間は「書類を選択」と「新規Markdown書類…」を表示します。フォルダ全体の検索やファイル名で開く操作は、操作中のウインドウのフォルダが対象です。「ファイル」→「フォルダを閉じる」で、編集中の書類の保存を確認してからフォルダを閉じます。確認を1つでも取り消すと、どの書類も閉じません。閉じたフォルダは「ファイル」→「最近使ったフォルダ」から開き直せます。[フォルダのウインドウ](docs/folder-windows.md)
 5. 編集した書類を保存します。HTMLやPDFなどを作成する場合は「書き出し」メニューを使います。
 
+macOS版では「編集」→「iPhoneまたはiPadから挿入」で写真を撮ったり、書類をスキャンしたりできます。画像を添付するほか、[画像から必要な文字だけを取り出して挿入](docs/continuity-camera.md)できます。
+
 macOS版では、同じフォルダにあるノートを `[[ MyNote ]]` のように参照し、拡張Markdownのプレビューからクリックして開けます。[Wikiリンクの書き方とリンク先の決まり方](docs/features.md#wikiリンクをプレビューから開く)
 
 macOS版では、Shift JIS、EUC-JP、ISO-2022-JP、UTF-16の書類もFinderから直接開けます。文字化けした場合は「文字コード」→「別の文字コードで読み直す…」で本文を確認してください。[文字コードの判別と保存](docs/features.md#文字コードの判別と保存)
@@ -183,7 +185,7 @@ bash Tools/ci.sh
 
 このコマンドは3つのチェックを順に実行し、失敗した時点で止まります。`bash Tools/ci.sh test`のように`python`・`test`・`release`を指定すると、そのチェックだけを実行します。
 
-[GitHub ActionsのCI](.github/workflows/ci.yml)は`main`へのpush・Pull Request・手動実行時にmacOS 27 / Xcode 27.0で動作します。`xcode-27` runnerは公開プレビュー扱いです。CIでは`Package.resolved`に固定した依存ライブラリを使い、上の3つのチェックとiOSのコンパイルを別々のジョブで並列に実行します。依存ライブラリの取得結果は`Package.resolved`ごとにキャッシュします。実行ログはActionsの`ci-results-`で始まるジョブごとのアーティファクトから7日間ダウンロードできます。実行時間の内訳と短縮策は[CIの実行時間と短縮策](docs/ci-performance.md)にまとめています。
+[GitHub ActionsのCI](.github/workflows/ci.yml)は`main`へのpush・Pull Request・手動実行時に動作します。macOS 27 / Xcode 27.0で上の3つのチェックとiOSのコンパイルを実行し、macOS 26で[画像の文字認識](docs/continuity-camera.md#実装と検証)も検証します。各ジョブは並列に実行し、依存ライブラリの取得結果は`Package.resolved`ごとにキャッシュします。実行ログはActionsの`ci-results-`で始まるジョブごとのアーティファクトから7日間ダウンロードできます。実行時間の内訳と短縮策は[CIの実行時間と短縮策](docs/ci-performance.md)にまとめています。
 
 CIではiOSアプリとiOSユニットテストのコンパイルも検査します。Duoシミュレータでのテスト実行手順は[iOS版の検証](docs/iphone-duo-support.md#検証)にあります。
 

@@ -144,6 +144,7 @@ final class MarkdownEditorModel: ObservableObject {
 
     @Published var linkDraft: MarkdownLinkDraft?
     @Published var imageDraft: MarkdownImageDraft?
+    @Published var imageImport: ImageImportSession?
     @Published var tableDraft: MarkdownTableDraft?
     @Published var tableGridDraft: MarkdownTableGridDraft?
     @Published var unicodeInsertionDraft: UnicodeInsertionDraft?

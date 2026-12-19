@@ -49,6 +49,11 @@
 		A10000000000000000000013 /* MarkdownLinkSyntax.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* MarkdownLinkSyntax.swift */; };
 		A10000000000000000000014 /* ImageResourceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* ImageResourceManager.swift */; };
 		A10000000000000000000015 /* ImageEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* ImageEditorSheet.swift */; };
+		F12900000000000000000200 /* ImageImportSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12900000000000000000100 /* ImageImportSession.swift */; };
+		F12900000000000000000201 /* ImageImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12900000000000000000101 /* ImageImportSheet.swift */; };
+		F12900000000000000000202 /* ImageImportSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12900000000000000000102 /* ImageImportSource.swift */; };
+		F12900000000000000000203 /* ImageTextRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12900000000000000000103 /* ImageTextRecognizer.swift */; };
+		F12900000000000000000204 /* ContinuityCameraMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12900000000000000000104 /* ContinuityCameraMenu.swift */; };
 		A10000000000000000000016 /* MarkdownSyntaxHighlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* MarkdownSyntaxHighlighter.swift */; };
 		A10000000000000000000017 /* MarkdownLineNumberRulerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* MarkdownLineNumberRulerView.swift */; };
 		A10000000000000000000018 /* MarkdownLineContinuation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* MarkdownLineContinuation.swift */; };
@@ -301,6 +306,11 @@
 		A20000000000000000000013 /* MarkdownLinkSyntax.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownLinkSyntax.swift; sourceTree = "<group>"; };
 		A20000000000000000000014 /* ImageResourceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageResourceManager.swift; sourceTree = "<group>"; };
 		A20000000000000000000015 /* ImageEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageEditorSheet.swift; sourceTree = "<group>"; };
+		F12900000000000000000100 /* ImageImportSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageImportSession.swift; sourceTree = "<group>"; };
+		F12900000000000000000101 /* ImageImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageImportSheet.swift; sourceTree = "<group>"; };
+		F12900000000000000000102 /* ImageImportSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageImportSource.swift; sourceTree = "<group>"; };
+		F12900000000000000000103 /* ImageTextRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageTextRecognizer.swift; sourceTree = "<group>"; };
+		F12900000000000000000104 /* ContinuityCameraMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContinuityCameraMenu.swift; sourceTree = "<group>"; };
 		A20000000000000000000016 /* MarkdownSyntaxHighlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownSyntaxHighlighter.swift; sourceTree = "<group>"; };
 		A20000000000000000000017 /* MarkdownLineNumberRulerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownLineNumberRulerView.swift; sourceTree = "<group>"; };
 		A20000000000000000000018 /* MarkdownLineContinuation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownLineContinuation.swift; sourceTree = "<group>"; };
@@ -563,6 +573,11 @@
 				A20000000000000000000013 /* MarkdownLinkSyntax.swift */,
 				A20000000000000000000014 /* ImageResourceManager.swift */,
 				A20000000000000000000015 /* ImageEditorSheet.swift */,
+				F12900000000000000000100 /* ImageImportSession.swift */,
+				F12900000000000000000101 /* ImageImportSheet.swift */,
+				F12900000000000000000102 /* ImageImportSource.swift */,
+				F12900000000000000000103 /* ImageTextRecognizer.swift */,
+				F12900000000000000000104 /* ContinuityCameraMenu.swift */,
 				A20000000000000000000016 /* MarkdownSyntaxHighlighter.swift */,
 				A20000000000000000000017 /* MarkdownLineNumberRulerView.swift */,
 				A20000000000000000000018 /* MarkdownLineContinuation.swift */,
@@ -1059,6 +1074,11 @@
 				A10000000000000000000013 /* MarkdownLinkSyntax.swift in Sources */,
 				A10000000000000000000014 /* ImageResourceManager.swift in Sources */,
 				A10000000000000000000015 /* ImageEditorSheet.swift in Sources */,
+				F12900000000000000000200 /* ImageImportSession.swift in Sources */,
+				F12900000000000000000201 /* ImageImportSheet.swift in Sources */,
+				F12900000000000000000202 /* ImageImportSource.swift in Sources */,
+				F12900000000000000000203 /* ImageTextRecognizer.swift in Sources */,
+				F12900000000000000000204 /* ContinuityCameraMenu.swift in Sources */,
 				A10000000000000000000016 /* MarkdownSyntaxHighlighter.swift in Sources */,
 				A10000000000000000000017 /* MarkdownLineNumberRulerView.swift in Sources */,
 				A10000000000000000000018 /* MarkdownLineContinuation.swift in Sources */,
