@@ -63,14 +63,15 @@ class WorkflowConfigurationTests(unittest.TestCase):
     def test_swiftpm_jobs_share_one_dependency_cache_restored_before_building(self):
         jobs = self.workflow("ci.yml")["jobs"]
         caches = {}
-        for name in ("unit-tests", "release-build", "ios-build"):
+        for name in ("unit-tests", "live-text", "release-build", "ios-build"):
             steps = jobs[name]["steps"]
             index = next((i for i, step in enumerate(steps)
                           if step.get("uses", "").startswith("actions/cache@")), None)
             with self.subTest(job=name):
                 self.assertIsNotNone(index)
                 build = next(i for i, step in enumerate(steps)
-                             if "Tools/ci.sh" in step.get("run", "") or "xcodebuild -project" in step.get("run", ""))
+                             if any(command in step.get("run", "") for command in
+                                    ("Tools/ci.sh", "xcodebuild -project", "swift test --force-resolved-versions")))
                 self.assertLess(index, build)
                 caches[name] = steps[index]["with"]
         self.assertEqual(len({json.dumps(cache, sort_keys=True) for cache in caches.values()}), 1)
@@ -92,6 +93,13 @@ class WorkflowConfigurationTests(unittest.TestCase):
                 self.assertEqual(upload["with"]["name"], f"ci-results-{name}")
             names.append(upload["with"]["name"])
         self.assertEqual(len(names), len(set(names)))
+
+    def test_real_image_recognition_is_required_on_a_separate_runner(self):
+        jobs = self.workflow("ci.yml")["jobs"]
+        live = jobs["live-text"]
+        self.assertNotEqual(live["runs-on"], jobs["unit-tests"]["runs-on"])
+        self.assertEqual(live["env"]["MKTOWN_REQUIRE_LIVE_TEXT"], "1")
+        self.assertTrue(any("--filter ImageTextRecognizerTests" in step.get("run", "") for step in live["steps"]))
 
 
 class CIScriptTests(unittest.TestCase):

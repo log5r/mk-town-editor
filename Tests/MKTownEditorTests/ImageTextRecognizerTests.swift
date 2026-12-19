@@ -43,10 +43,25 @@ final class ImageTextRecognizerTests: XCTestCase {
     private typealias Layout = ((String, Int, Int) -> Void) -> Void
 
     private func recognizeFixture(_ layout: Layout) async throws -> String {
-        try XCTSkipUnless(ImageAnalyzer.isSupported, "Live Text is unavailable on this Mac")
-        let supported = ImageAnalyzer.supportedTextRecognitionLanguages
-        try XCTSkipUnless(supported.contains("ja-JP") && supported.contains("en-US"), "Missing Live Text languages")
+        // The dedicated Live Text job must run every assertion, even if the OS reports no support.
+        if ProcessInfo.processInfo.environment["MKTOWN_REQUIRE_LIVE_TEXT"] != "1" {
+            try XCTSkipUnless(ImageAnalyzer.isSupported, "Live Text is unavailable on this Mac")
+            let supported = ImageAnalyzer.supportedTextRecognitionLanguages
+            try XCTSkipUnless(supported.contains("ja-JP") && supported.contains("en-US"), "Missing Live Text languages")
+            // Some macOS 27 VMs advertise Live Text but return no text even for plain English.
+            // Test VisionKit directly, independently of the app and the fixture under test.
+            if #available(macOS 27, *) {
+                let control = try fixture { draw in draw("Clear example text", 100, 450) }
+                let available = try await Self.canReadControl(control)
+                try XCTSkipUnless(available, "VisionKit returned no text for the independent control image")
+            }
+        }
         return try await ImageTextRecognizer.recognize(fixture(layout))
+    }
+
+    private nonisolated static func canReadControl(_ image: CGImage) async throws -> Bool {
+        let analysis = try await ImageAnalyzer().analyze(image, orientation: .up, configuration: .init(.text))
+        return !analysis.transcript.isEmpty
     }
 
     // Rasterize fixed layouts at 1x, independent of screen scale, text size or appearance.
