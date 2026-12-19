@@ -119,16 +119,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache SwiftPM dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'MKTownEditor.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
       - name: Verify image recognition
         shell: bash
         run: |
-          swift test --force-resolved-versions --filter ImageTextRecognizerTests 2>&1 | tee "${{ runner.temp }}/live-text.log"
+          bash Tools/test-live-text.sh 2>&1 | tee "${{ runner.temp }}/live-text.log"
 
       - name: Upload CI log
         if: ${{ always() }}
