@@ -199,7 +199,7 @@ enum MarkdownHTMLExporter {
             for note in analysis.footnotes.entries {
                 body += "<li id=\"fn-\(note.number)\">" +
                     inline(note.content, analysis: analysis,
-                           context: context, textScale: footnoteFontScale) +
+                           context: context, textScale: footnoteFontScale, isFootnoteContent: true) +
                     " <a href=\"#fnref-\(note.number)\" aria-label=\"\(escape(String(localized: "本文に戻る")))\">↩</a></li>"
             }
             body += "</ol></section>"
@@ -408,9 +408,10 @@ enum MarkdownHTMLExporter {
 
     /// `textScale` は書き出す場所の文字の大きさの、本文に対する倍率。インライン数式の大きさに使う。
     private static func inline(_ markdown: String, analysis: MarkdownAnalysis,
-                               context render: RenderContext, textScale: CGFloat = 1) -> String {
+                               context render: RenderContext, textScale: CGFloat = 1,
+                               isFootnoteContent: Bool = false) -> String {
         let context = render.document
-        let footnotes = analysis.footnotes
+        let footnotes = isFootnoteContent ? analysis.footnotes.forNoteContent : analysis.footnotes
         let prepared = footnotes.replacingInlineNotes(in: markdown)
         let cross = context.crossReferences?.placeholders(in: prepared)
         let linked = cross?.text ?? prepared
@@ -471,7 +472,7 @@ enum MarkdownHTMLExporter {
                     .map { InlinePresentationIntent(rawValue: $0.uintValue) }
             var run = (intent?.contains(.code) == true || attributes[.link] != nil
                 ? escape(footnotes.replacingInlineTokens(in: text))
-                : footnoteHTML(text, analysis: analysis))
+                : footnoteHTML(text, footnotes: footnotes))
                 .replacingOccurrences(of: "\n", with: "<br>")
             if intent?.contains(.code) == true { run = "<code>\(run)</code>" }
             if intent?.contains(.stronglyEmphasized) == true { run = "<strong>\(run)</strong>" }
@@ -497,7 +498,7 @@ enum MarkdownHTMLExporter {
         return html
     }
 
-    private static func footnoteHTML(_ text: String, analysis: MarkdownAnalysis) -> String {
+    private static func footnoteHTML(_ text: String, footnotes: MarkdownFootnoteIndex) -> String {
         let source = text as NSString
         let expression = MarkdownFootnoteIndex.referenceExpression
         var output = ""
@@ -506,7 +507,7 @@ enum MarkdownHTMLExporter {
             output += escape(source.substring(with: NSRange(location: cursor,
                 length: match.range.location - cursor)))
             let id = source.substring(with: match.range(at: 1))
-            if let note = analysis.footnotes.entry(for: id) {
+            if let note = footnotes.entry(for: id) {
                 output += "<sup><a href=\"#fn-\(note.number)\">\(note.number)</a></sup>"
             } else {
                 output += escape(source.substring(with: match.range))
@@ -514,7 +515,7 @@ enum MarkdownHTMLExporter {
             cursor = NSMaxRange(match.range)
         }
         output += escape(source.substring(from: cursor))
-        return analysis.footnotes.replacingInlineTokens(in: output) {
+        return footnotes.replacingInlineTokens(in: output) {
             "<sup><a href=\"#fn-\($0.number)\">\($0.number)</a></sup>"
         }
     }

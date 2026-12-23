@@ -82,8 +82,12 @@ enum MarkdownInlineFootnoteSyntax {
         let content: String
     }
 
+    /// 描画で脚注にならないHTML。コメント、書式の要素、コード・リンク・未対応の要素（閉じタグがなければ末尾まで）、
+    /// `<https://…>` の順に並べる。`MarkdownSafeHTML` と `MarkdownInlineExtensions` の扱いに合わせる。
     private static let htmlExpression = try! NSRegularExpression(
-        pattern: #"<!--[\s\S]*?-->|<(mark|sup|sub)>[^\r\n]*?</\1>"#, options: .caseInsensitive)
+        pattern: #"(?<!\\)(?:<!--[\s\S]*?-->|<(mark|sup|sub)>[^\r\n]*?</\1>"#
+            + #"|<(code|a|script|style|iframe|object|embed|form)(?=[\s/>])(?:[^>]*[^/>])?>[\s\S]*?(?:</\2\s*>|\z)"#
+            + #"|<[a-z][a-z0-9+.-]{1,31}:[^\s<>]*>)"#, options: .caseInsensitive)
 
     /// 1つの段落・見出し・リスト項目・表のセルから脚注を探す。内容は1行に収まり、角括弧の対が取れているものに限る。
     /// 本文の解析と描画は同じ文字列をこの関数に渡し、同じ範囲を脚注とみなす。
@@ -96,7 +100,9 @@ enum MarkdownInlineFootnoteSyntax {
             literal += MarkdownMath.inlineProofingRanges(in: text).filter { !$0.isUnfinished }.map(\.range)
         }
         if text.contains("<") {
-            literal += htmlExpression.matches(in: text, range: full).map(\.range)
+            // コードの中に書いたタグを、本文のタグと対にしない。
+            let prose = MarkdownAnalysis.maskedRegions(in: text, ranges: literal)
+            literal += htmlExpression.matches(in: prose, range: full).map(\.range)
         }
         // リンクの中の脚注は扱わない。脚注の中のリンクや、脚注の角括弧から始まるリンクは妨げない。
         let links = MarkdownLinkSyntax.inlineLinks(in: text).map(\.range)
@@ -164,7 +170,8 @@ struct MarkdownFootnoteIndex: Sendable {
     private let inlineNumbers: [String: Int]
 
     /// `blocks` はインライン形式の脚注を探す本文のブロック。
-    init(source: String, blocks: [MarkdownBlock], excludedRanges: [NSRange] = []) {
+    init(source: String, blocks: [MarkdownBlock], references: [String: MarkdownReference] = [:],
+         excludedRanges: [NSRange] = []) {
         let hasInlineNotes = source.contains("^[")
         guard hasInlineNotes || source.contains("[^") else {
             entries = []
@@ -213,7 +220,7 @@ struct MarkdownFootnoteIndex: Sendable {
             lineIndex = next
         }
         self.definitionRanges = definitionRanges
-        let inlineNotes = hasInlineNotes ? Self.inlineNotes(in: text, blocks: blocks,
+        let inlineNotes = hasInlineNotes ? Self.inlineNotes(in: text, blocks: blocks, references: references,
             excludedRanges: definitionRanges + codeRanges + excludedRanges) : []
         let inlineNoteRanges = inlineNotes.map(\.range)
         let referencePattern = Self.referenceExpression
@@ -256,12 +263,19 @@ struct MarkdownFootnoteIndex: Sendable {
     }
 
     /// インラインの記法が対になる範囲（段落・見出し・リスト項目・表のセル）ごとに、原文の位置順で集める。
-    private static func inlineNotes(in text: NSString, blocks: [MarkdownBlock], excludedRanges: [NSRange])
+    private static func inlineNotes(in text: NSString, blocks: [MarkdownBlock],
+                                    references: [String: MarkdownReference], excludedRanges: [NSRange])
         -> [MarkdownInlineFootnoteSyntax.Note] {
         var notes: [Int: MarkdownInlineFootnoteSyntax.Note] = [:]
         func collect(_ scope: NSRange) {
             guard text.range(of: "^[", options: .literal, range: scope).location != NSNotFound else { return }
-            for note in MarkdownInlineFootnoteSyntax.notes(in: text.substring(with: scope)) {
+            let fragment = text.substring(with: scope)
+            let found = MarkdownInlineFootnoteSyntax.notes(in: fragment)
+            // 描画では脚注を目印に置き換えてから参照形式のリンクを探すため、脚注を空白にして同じ範囲を求める。
+            let links = found.isEmpty || references.isEmpty ? [] : MarkdownRenderer.referenceMatches(
+                in: MarkdownAnalysis.maskedRegions(in: fragment, ranges: found.map(\.range)),
+                using: references).map { $0.match.range }
+            for note in found where !links.contains(where: { NSLocationInRange(note.range.location, $0) }) {
                 let location = scope.location + note.range.location
                 guard !excludedRanges.contains(where: { NSLocationInRange(location, $0) }) else { continue }
                 notes[location] = .init(range: NSRange(location: location, length: note.range.length),
@@ -288,6 +302,17 @@ struct MarkdownFootnoteIndex: Sendable {
             }
         }
         return notes.values.sorted { $0.range.location < $1.range.location }
+    }
+
+    /// 脚注の内容を描くための索引。内容に書いたインライン形式の脚注は、本文に同じ内容の脚注があっても番号にしない。
+    var forNoteContent: Self {
+        Self(entries: entries, definitionRanges: definitionRanges, inlineNumbers: [:])
+    }
+
+    private init(entries: [MarkdownFootnote], definitionRanges: [NSRange], inlineNumbers: [String: Int]) {
+        self.entries = entries
+        self.definitionRanges = definitionRanges
+        self.inlineNumbers = inlineNumbers
     }
 
     /// `text` のうち、番号の付いたインライン形式の脚注の範囲。
@@ -427,7 +452,7 @@ struct MarkdownAnalysis: Sendable {
         let frontMatter = dialect == .extended ? MarkdownFrontMatter(source: markdown) : nil
         self.frontMatter = frontMatter
         let index = MarkdownFootnoteIndex(source: dialect == .extended ? markdown : "",
-            blocks: preliminary.blocks,
+            blocks: preliminary.blocks, references: preliminary.references,
             excludedRanges: [frontMatter?.sourceRange].compactMap { $0 })
         footnotes = index
         let excluded = index.definitionRanges + [frontMatter?.sourceRange].compactMap { $0 }

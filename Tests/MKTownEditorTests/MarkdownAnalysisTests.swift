@@ -85,6 +85,26 @@ final class MarkdownAnalysisTests: XCTestCase {
         XCTAssertTrue(MarkdownAnalysis("A^[a]", dialect: .basic).footnotes.entries.isEmpty)
     }
 
+    /// 描画でコード・リンク・未対応の要素になる場所の脚注に、番号だけを割り当てない。
+    func testInlineFootnotesInsideHTMLAndLinksDoNotConsumeNumbers() {
+        for literal in [
+            "<code>^[example]</code>", "<code class=\"x\">^[example]</code>", "<CODE>^[example]</CODE>",
+            "<a href=\"https://example.com\">^[example]</a>", "<script>^[example]</script>",
+            "[a ^[example] b][r]", "<https://example.com/^[example]>"
+        ] {
+            let source = "\(literal) 本文^[real]\n\n[r]: https://example.com"
+            let entries = MarkdownAnalysis(source).footnotes.entries
+            XCTAssertEqual(entries.map(\.content), ["real"], literal)
+            XCTAssertEqual(entries.map(\.number), [1], literal)
+        }
+    }
+
+    func testLiteralHTMLTagsDoNotHideInlineFootnotes() {
+        for source in ["`<code>` A^[real] `</code>`", #"\<code> A^[real]"#, "<code/> A^[real]", "<abbr> A^[real]"] {
+            XCTAssertEqual(MarkdownAnalysis(source).footnotes.entries.map(\.content), ["real"], source)
+        }
+    }
+
     /// 別の段落にあるバッククォートと対にして、間の脚注を消さない。
     func testStrayBackticksInOtherParagraphsDoNotHideInlineFootnotes() {
         let source = "閉じない ` 記号\n\n本文^[a]\n\n別の ` 記号"

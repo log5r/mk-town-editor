@@ -102,6 +102,7 @@ final class PreviewRenderCache: ObservableObject {
         let markdown: MarkdownSourceText
         let wikiScope: WikiScope?
         let escapesTablePipes: Bool
+        let isFootnoteContent: Bool
         let resourceRevision: Int?
     }
 
@@ -194,6 +195,7 @@ final class PreviewRenderCache: ObservableObject {
     func renderCell(_ markdown: String,
                     in analysis: MarkdownAnalysis, context: DocumentContext,
                     zoom: Double, sourceRange: NSRange? = nil, escapesTablePipes: Bool = false,
+                    isFootnoteContent: Bool = false,
                     remoteRevision: Int = 0,
                     theme: PreviewTheme = .system) -> NSAttributedString {
         prepare(analysis, context: context, zoom: zoom, theme: theme)
@@ -201,6 +203,7 @@ final class PreviewRenderCache: ObservableObject {
                           wikiScope: WikiScope(range: sourceRange, markdown: markdown,
                                                analysis: analysis, context: context),
                           escapesTablePipes: escapesTablePipes,
+                          isFootnoteContent: isFootnoteContent,
                           resourceRevision: Self.mayContainImage(markdown) ? remoteRevision : nil)
         clock += 1
         if var cached = cells[key] {
@@ -210,7 +213,8 @@ final class PreviewRenderCache: ObservableObject {
         }
         let cell = MarkdownRenderer.$localImageRequester.withValue(imageRequester) {
             MarkdownRenderer.renderTableCell(markdown, in: analysis, sourceRange: sourceRange,
-                                             escapesTablePipes: escapesTablePipes, documentContext: context)
+                                             escapesTablePipes: escapesTablePipes,
+                                             isFootnoteContent: isFootnoteContent, documentContext: context)
         }
         let rendered = PreviewTypography.themed(PreviewTypography.scaled(cell, by: zoom),
             kind: nil, theme: theme)

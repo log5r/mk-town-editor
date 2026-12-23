@@ -277,12 +277,13 @@ enum MarkdownRenderer {
 
     static func renderTableCell(_ markdown: String, in analysis: MarkdownAnalysis,
                                 sourceRange: NSRange? = nil, escapesTablePipes: Bool = false,
+                                isFootnoteContent: Bool = false,
                                 documentContext: DocumentContext = DocumentContext(fileURL: nil)) -> NSAttributedString {
         var context = documentContext
         context.markdownDialect = analysis.dialect
         context.crossReferences = analysis.crossReferences
         return inline(markdown, baseFont: .systemFont(ofSize: 14), references: analysis.references,
-               footnotes: analysis.footnotes, context: context,
+               footnotes: isFootnoteContent ? analysis.footnotes.forNoteContent : analysis.footnotes, context: context,
                wikiSource: sourceRange.flatMap { wikiSource(for: markdown, in: analysis, range: $0,
                    context: context, escapesTablePipes: escapesTablePipes) })
     }
@@ -820,7 +821,7 @@ enum MarkdownRenderer {
         return result as String
     }
 
-    nonisolated fileprivate static func referenceMatches(
+    nonisolated static func referenceMatches(
         in markdown: String, using references: [String: MarkdownReference]
     ) -> [(match: NSTextCheckingResult, label: String, reference: MarkdownReference)] {
         guard !references.isEmpty else { return [] }

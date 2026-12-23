@@ -172,6 +172,27 @@ final class MarkdownRendererTests: XCTestCase {
                        "f | g")
     }
 
+    /// 脚注の内容に書いた脚注は、本文に同じ内容の脚注があっても番号にしない。
+    @MainActor
+    func testNestedInlineFootnoteStaysLiteralWhenBodyHasTheSameNote() {
+        let markdown = "A^[outer ^[inner]] B^[inner] C[^r]\n\n[^r]: ref ^[inner]"
+        let analysis = MarkdownAnalysis(markdown)
+        XCTAssertEqual(analysis.footnotes.entries.map(\.content), ["outer ^[inner]", "inner", "ref ^[inner]"])
+        XCTAssertTrue(MarkdownRenderer.render(markdown).string.contains("1. outer ^[inner] ↩"))
+
+        let html = MarkdownHTMLExporter.render(markdown)
+        XCTAssertTrue(html.contains("<li id=\"fn-1\">outer ^[inner] <a"), html)
+        XCTAssertTrue(html.contains("<li id=\"fn-3\">ref ^[inner] <a"), html)
+
+        // 同じ文字列の表のセルを先に描いても、脚注の内容には使い回さない。
+        let cache = PreviewRenderCache()
+        let context = DocumentContext(fileURL: nil)
+        let cell = cache.renderCell("ref ^[inner]", in: analysis, context: context, zoom: 1)
+        let note = cache.renderCell("ref ^[inner]", in: analysis, context: context, zoom: 1, isFootnoteContent: true)
+        XCTAssertEqual(cell.string, "ref 2")
+        XCTAssertEqual(note.string, "ref ^[inner]")
+    }
+
     /// 参照形式のリンクの中では脚注にせず、描画用の目印も残さない。
     @MainActor
     func testInlineFootnoteInsideReferenceLinkOrHTMLCodeKeepsSourceText() {
