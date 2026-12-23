@@ -410,8 +410,10 @@ enum MarkdownHTMLExporter {
     private static func inline(_ markdown: String, analysis: MarkdownAnalysis,
                                context render: RenderContext, textScale: CGFloat = 1) -> String {
         let context = render.document
-        let cross = context.crossReferences?.placeholders(in: markdown)
-        let linked = cross?.text ?? markdown
+        let footnotes = analysis.footnotes
+        let prepared = footnotes.replacingInlineNotes(in: markdown)
+        let cross = context.crossReferences?.placeholders(in: prepared)
+        let linked = cross?.text ?? prepared
         let extensions: (text: String, items: [(String, MarkdownInlineExtensions.Item)]) = context.markdownDialect == .extended
             ? MarkdownInlineExtensions.placeholders(in: linked) : (linked, [])
         let emoji = context.markdownDialect == .extended
@@ -431,7 +433,7 @@ enum MarkdownHTMLExporter {
             failurePolicy: .returnPartiallyParsedIfPossible
         )
         guard let parsed = try? AttributedString(markdown: resolved, options: options) else {
-            var fallback = escape(resolved)
+            var fallback = escape(footnotes.replacingInlineTokens(in: resolved))
             for (token, formula) in math.formulas {
                 fallback = fallback.replacingOccurrences(of: token,
                     with: mathImage(formula, textScale: textScale) ?? escape(formula.source))
@@ -467,7 +469,8 @@ enum MarkdownHTMLExporter {
             let intent = (attributes[.inlinePresentationIntent] as? InlinePresentationIntent)
                 ?? (attributes[.inlinePresentationIntent] as? NSNumber)
                     .map { InlinePresentationIntent(rawValue: $0.uintValue) }
-            var run = (intent?.contains(.code) == true || attributes[.link] != nil ? escape(text)
+            var run = (intent?.contains(.code) == true || attributes[.link] != nil
+                ? escape(footnotes.replacingInlineTokens(in: text))
                 : footnoteHTML(text, analysis: analysis))
                 .replacingOccurrences(of: "\n", with: "<br>")
             if intent?.contains(.code) == true { run = "<code>\(run)</code>" }
@@ -511,7 +514,9 @@ enum MarkdownHTMLExporter {
             cursor = NSMaxRange(match.range)
         }
         output += escape(source.substring(from: cursor))
-        return output
+        return analysis.footnotes.replacingInlineTokens(in: output) {
+            "<sup><a href=\"#fn-\($0.number)\">\($0.number)</a></sup>"
+        }
     }
 
     private static func imageSource(_ url: URL, context: DocumentContext) -> String? {

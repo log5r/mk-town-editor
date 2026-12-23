@@ -133,6 +133,74 @@ final class MarkdownRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testInlineFootnotesRenderInPreviewAndHTML() {
+        let markdown = "本文^[**太字**と[リンク](https://example.com/a)]の続き[^b]。`^[code]`\n\n[^b]: 参照形式"
+        let rendered = MarkdownRenderer.render(markdown)
+        XCTAssertTrue(rendered.string.contains("本文1の続き2。^[code]"), rendered.string)
+        XCTAssertTrue(rendered.string.contains("脚注\n1. 太字とリンク ↩\n2. 参照形式 ↩"), rendered.string)
+        let marker = (rendered.string as NSString).range(of: "1の続き")
+        XCTAssertEqual(rendered.attribute(.link, at: marker.location, effectiveRange: nil) as? URL,
+                       URL(string: "mktown-footnote:///1"))
+
+        let html = MarkdownHTMLExporter.render(markdown)
+        XCTAssertTrue(html.contains("本文<sup><a id=\"fnref-1\" href=\"#fn-1\">1</a></sup>の続き"), html)
+        XCTAssertTrue(html.contains("<li id=\"fn-1\"><strong>太字</strong>と<a href=\"https://example.com/a\">リンク</a>"), html)
+        XCTAssertTrue(html.contains("<code>^[code]</code>"))
+        XCTAssertFalse(html.contains("\u{E000}"))
+    }
+
+    @MainActor
+    func testRepeatedInlineFootnoteContentSharesOneNumber() {
+        let markdown = "A^[同じ] B^[別] C^[同じ]"
+        XCTAssertTrue(MarkdownRenderer.render(markdown).string.hasPrefix("A1 B2 C1"))
+        XCTAssertTrue(MarkdownHTMLExporter.render(markdown).contains("C<sup><a href=\"#fn-1\">1</a></sup>"))
+    }
+
+    @MainActor
+    func testInlineFootnoteInTableCellAndAfterURL() {
+        let analysis = MarkdownAnalysis("| 値^[f \\| g] |\n| --- |\n| https://example.com/a^[注] |")
+        let table = analysis.blocks[0].table
+        let header = MarkdownRenderer.renderTableCell(table?.header[0] ?? "", in: analysis)
+        XCTAssertEqual(header.string, "値1")
+        let cell = MarkdownRenderer.renderTableCell(table?.rows[0][0] ?? "", in: analysis)
+        XCTAssertEqual(cell.string, "https://example.com/a2")
+        XCTAssertEqual(cell.attribute(.link, at: 0, effectiveRange: nil) as? URL,
+                       URL(string: "https://example.com/a"))
+        let html = MarkdownHTMLExporter.render("https://example.com/a^[注]")
+        XCTAssertTrue(html.contains("<a href=\"https://example.com/a\">https://example.com/a</a><sup><a id=\"fnref-1\""), html)
+        XCTAssertEqual(MarkdownRenderer.renderTableCell(analysis.footnotes.entries[0].content, in: analysis).string,
+                       "f | g")
+    }
+
+    /// 参照形式のリンクの中では脚注にせず、描画用の目印も残さない。
+    @MainActor
+    func testInlineFootnoteInsideReferenceLinkOrHTMLCodeKeepsSourceText() {
+        for markdown in ["[a ^[b] c][r]\n\n[r]: https://example.com", "<code>^[b]</code>"] {
+            let preview = MarkdownRenderer.render(markdown).string
+            let html = MarkdownHTMLExporter.render(markdown)
+            XCTAssertFalse(preview.contains("\u{E000}"), preview)
+            XCTAssertFalse(html.contains("\u{E000}"), html)
+        }
+        XCTAssertTrue(MarkdownHTMLExporter.render("<code>^[b]</code>").contains("<code>^[b]</code>"))
+    }
+
+    @MainActor
+    func testWikiLinksInsideAndBesideInlineFootnotesStayLinked() {
+        let source = "前[[外]]^[[[内]] を参照]"
+        let analysis = MarkdownAnalysis(source)
+        XCTAssertEqual(analysis.footnotes.entries.map(\.content), ["[[内]] を参照"])
+        var context = DocumentContext(fileURL: URL(fileURLWithPath: "/tmp/a.md"))
+        context.rendersWikiLinks = true
+        let body = MarkdownRenderer.renderLeaf(analysis.blocks[0], in: analysis, documentContext: context)
+        XCTAssertEqual(body.string, "前外1")
+        let note = analysis.footnotes.entries[0]
+        let content = MarkdownRenderer.renderTableCell(note.content, in: analysis,
+            sourceRange: note.definitionRange, documentContext: context)
+        XCTAssertEqual(content.string, "内 を参照")
+        XCTAssertNotNil(content.attribute(.link, at: 0, effectiveRange: nil))
+    }
+
+    @MainActor
     func testCalloutRendersLabelAndIconSemanticsInPreviewAndHTML() {
         let source = "> [!TIP]\n> Try this"
         let rendered = MarkdownRenderer.render(source)

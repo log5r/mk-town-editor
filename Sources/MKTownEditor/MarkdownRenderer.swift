@@ -74,13 +74,15 @@ enum MarkdownRenderer {
             end = NSMaxRange(scope)
         }
 
-        func placeholders(in markdown: String, references: [String: MarkdownReference])
-            -> (text: String, links: [Replacement]) {
+        /// `excludedRanges` はインライン形式の脚注の範囲。中のWikiリンクは脚注の内容を描くときに処理する。
+        func placeholders(in markdown: String, references: [String: MarkdownReference],
+                          excludedRanges: [NSRange] = []) -> (text: String, links: [Replacement]) {
             guard markdown.contains("[[") else { return (markdown, []) }
             matchedLine = nil
             let matches = WorkspaceWikiLinks.inlineLinks(in: markdown, escapesTablePipes: escapesTablePipes)
             let protected = MarkdownLinkSyntax.inlineLinks(in: markdown).map(\.range)
                 + referenceMatches(in: markdown, using: references).map { $0.match.range }
+                + excludedRanges
             let result = NSMutableString(string: markdown)
             let original = markdown as NSString
             var edits: [(range: NSRange, replacement: Replacement)] = []
@@ -562,8 +564,10 @@ enum MarkdownRenderer {
         wikiSource: WikiSource? = nil,
         paragraph: MarkdownBlock? = nil
     ) -> NSMutableAttributedString {
-        let wiki = wikiSource?.placeholders(in: markdown, references: references)
-        let prepared = wiki?.text ?? markdown
+        let wiki = wikiSource?.placeholders(in: markdown, references: references,
+            excludedRanges: footnotes?.inlineNoteRanges(in: markdown) ?? [])
+        let resolvedWiki = wiki?.text ?? markdown
+        let prepared = footnotes?.replacingInlineNotes(in: resolvedWiki) ?? resolvedWiki
         let body = paragraph.map { paragraphContent($0, content: prepared,
             preservesSoftLineBreaks: context.preservesSoftLineBreaks) } ?? prepared
         let cross = context.crossReferences?.placeholders(in: body)
@@ -777,14 +781,29 @@ enum MarkdownRenderer {
                 ?? (intent as? NSNumber).map { InlinePresentationIntent(rawValue: $0.uintValue) }
             guard parsedIntent?.contains(.code) != true,
                   result.attribute(.link, at: match.range.location, effectiveRange: nil) == nil else { continue }
-            let marker = NSMutableAttributedString(string: String(note.number), attributes: [
-                .font: NSFont.systemFont(ofSize: 11),
-                .baselineOffset: 5,
-                .foregroundColor: NSColor.linkColor,
-                .link: URL(string: "mktown-footnote:///\(note.number)")!
-            ])
-            result.replaceCharacters(in: match.range, with: marker)
+            result.replaceCharacters(in: match.range, with: footnoteMarker(note))
         }
+        for token in footnotes.inlineTokens(in: result.string).reversed() {
+            let attributes = result.attributes(at: token.range.location, effectiveRange: nil)
+            let intent = (attributes[.inlinePresentationIntent] as? InlinePresentationIntent)
+                ?? (attributes[.inlinePresentationIntent] as? NSNumber).map {
+                    InlinePresentationIntent(rawValue: $0.uintValue)
+                }
+            // コードやリンクの中では脚注にできないため、目印を原文に戻す。
+            result.replaceCharacters(in: token.range,
+                with: intent?.contains(.code) == true || attributes[.link] != nil
+                    ? NSAttributedString(string: token.note.id, attributes: attributes)
+                    : footnoteMarker(token.note))
+        }
+    }
+
+    private static func footnoteMarker(_ note: MarkdownFootnote) -> NSAttributedString {
+        NSAttributedString(string: String(note.number), attributes: [
+            .font: NSFont.systemFont(ofSize: 11),
+            .baselineOffset: 5,
+            .foregroundColor: NSColor.linkColor,
+            .link: URL(string: "mktown-footnote:///\(note.number)")!
+        ])
     }
 
     nonisolated static func resolveReferences(

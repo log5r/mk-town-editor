@@ -43,6 +43,59 @@ final class MarkdownAnalysisTests: XCTestCase {
         XCTAssertTrue(analysis.blocks.contains { $0.content.contains("Following") })
     }
 
+    func testInlineFootnotesShareNumberingWithReferences() {
+        let source = "一^[直接書く **脚注**]と二[^a]、三^[ 三番目 ]。\n\n[^a]: 参照形式"
+        let footnotes = MarkdownAnalysis(source).footnotes
+        XCTAssertEqual(footnotes.entries.map(\.content), ["直接書く **脚注**", "参照形式", "三番目"])
+        XCTAssertEqual(footnotes.entries.map(\.number), [1, 2, 3])
+        XCTAssertEqual((source as NSString).substring(with: footnotes.entries[0].firstReferenceRange),
+                       "^[直接書く **脚注**]")
+        // 本文から除く範囲は、参照形式の定義だけにする。
+        XCTAssertEqual(footnotes.definitionRanges.count, 1)
+    }
+
+    func testInlineFootnotesAreFoundInEveryTextBlockInSourceOrder() {
+        let source = "# 見出し^[a]\n\n- 項目^[b]\n  - [ ] 子^[c]\n\n> 引用^[d]\n\n| 列^[e] |\n| --- |\n| 値^[f \\| g] |\n\n末尾^[h]"
+        XCTAssertEqual(MarkdownAnalysis(source).footnotes.entries.map(\.content),
+                       ["a", "b", "c", "d", "e", "f \\| g", "h"])
+    }
+
+    func testInlineFootnoteContentKeepsBalancedBracketsAndLiterals() {
+        let cases = [
+            "A^[[リンク](https://example.com/a) 参照]": "[リンク](https://example.com/a) 参照",
+            "A^[配列 a[0] の説明]": "配列 a[0] の説明",
+            "A^[閉じ括弧 \\] を含む]": "閉じ括弧 \\] を含む",
+            "A^[コード `]` を含む]": "コード `]` を含む",
+            "A^[数式 $x]$ を含む]": "数式 $x]$ を含む"
+        ]
+        for (source, content) in cases {
+            XCTAssertEqual(MarkdownAnalysis(source).footnotes.entries.map(\.content), [content], source)
+        }
+    }
+
+    func testInlineFootnoteSyntaxStaysLiteralWhereItIsNotAFootnote() {
+        for source in [
+            "`^[code]`", "```\n^[code]\n```", "    ^[code]", #"\^[escaped]"#, "$x^[2]$", "$$\nx^[2]\n$$",
+            "A^[]", "A^[  ]", "A^[閉じない", "A^[行を\nまたぐ]", "[リンク^[a]](https://example.com)",
+            "[[ノート^[a]]]", "<!-- ^[comment] -->", "<mark>強調^[a]</mark>",
+            "---\ntitle: ^[a]\n---\n本文", "本文\n\n[^x]: 定義 ^[a]"
+        ] {
+            XCTAssertTrue(MarkdownAnalysis(source).footnotes.entries.isEmpty, source)
+        }
+        XCTAssertTrue(MarkdownAnalysis("A^[a]", dialect: .basic).footnotes.entries.isEmpty)
+    }
+
+    /// 別の段落にあるバッククォートと対にして、間の脚注を消さない。
+    func testStrayBackticksInOtherParagraphsDoNotHideInlineFootnotes() {
+        let source = "閉じない ` 記号\n\n本文^[a]\n\n別の ` 記号"
+        XCTAssertEqual(MarkdownAnalysis(source).footnotes.entries.map(\.content), ["a"])
+    }
+
+    func testReferencesInsideInlineFootnotesAreNotCounted() {
+        let source = "A^[内側 [^x] の参照]\n\n[^x]: X"
+        XCTAssertEqual(MarkdownAnalysis(source).footnotes.entries.map(\.content), ["内側 [^x] の参照"])
+    }
+
     func testYAMLFrontMatterKeepsOriginalRangeButLeavesPreviewBody() {
         let source = "---\r\ntitle: Draft\r\nnotes: 🙂\r\n---\r\n# Body\r\nText"
         let analysis = MarkdownAnalysis(source)
