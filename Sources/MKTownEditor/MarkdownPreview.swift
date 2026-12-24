@@ -279,7 +279,7 @@ struct MarkdownPreview: View {
                                         // 表のセルと同じ描画で、表示倍率とテーマを本文と同じく反映する。
                                         inlineText(renderCache.renderCell(note.content, in: analysis,
                                             context: renderContext, zoom: zoom, sourceRange: note.definitionRange,
-                                            remoteRevision: resourceRevision, theme: theme))
+                                            isFootnoteContent: true, remoteRevision: resourceRevision, theme: theme))
                                         Button("本文に戻る", systemImage: "arrow.uturn.backward") {
                                             if let block = layout.visibleBlocks.first(where: {
                                                 NSLocationInRange(note.firstReferenceRange.location,

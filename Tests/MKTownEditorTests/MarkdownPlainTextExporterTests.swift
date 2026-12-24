@@ -43,6 +43,15 @@ final class MarkdownPlainTextExporterTests: XCTestCase {
         XCTAssertFalse(result.contains("```"))
     }
 
+    func testInlineFootnotesUseNumbersThatDoNotCollideWithReferenceIDs() {
+        let source = "一^[**直接**の脚注]、二[^1]、三^[もう一つ]\n\n[^1]: 参照形式"
+        var options = MarkdownPlainTextOptions()
+        XCTAssertEqual(MarkdownPlainTextExporter.render(source, options: options),
+                       "一[2]、二[1]、三[3]\n\n[1] 参照形式\n[2] 直接の脚注\n[3] もう一つ")
+        options.footnotes = false
+        XCTAssertEqual(MarkdownPlainTextExporter.render(source, options: options), "一、二、三")
+    }
+
     func testFootnoteSyntaxInsideCodeRemainsLiteral() {
         let source = """
         ```md

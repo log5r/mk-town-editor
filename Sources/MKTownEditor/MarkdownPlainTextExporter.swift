@@ -21,12 +21,35 @@ enum MarkdownPlainTextExporter {
         var parts = analysis.rootBlocks.compactMap {
             block($0, analysis: analysis, options: options)
         }
-        if options.footnotes, !notes.isEmpty {
-            parts.append(notes.map {
-                "[\($0.id)] \(inline($0.text, analysis: analysis, options: options))"
+        let labels = inlineFootnoteLabels(analysis, usedIDs: Set(notes.map { $0.id.lowercased() }))
+        parts = parts.map { part in
+            analysis.footnotes.replacingInlineTokens(in: part) { note in
+                options.footnotes ? labels[note.number].map { "[\($0)]" } ?? "" : ""
+            }
+        }
+        // `body` に定義は残っていないため、解析結果の脚注はインライン形式だけになる。
+        let allNotes = notes + analysis.footnotes.entries.compactMap { note in
+            labels[note.number].map { (id: $0, text: note.content) }
+        }
+        if options.footnotes, !allNotes.isEmpty {
+            parts.append(allNotes.map {
+                let text = inline($0.text, analysis: analysis, options: options)
+                return "[\($0.id)] \(analysis.footnotes.replacingInlineTokens(in: text))"
             }.joined(separator: "\n"))
         }
         return parts.joined(separator: "\n\n")
+    }
+
+    /// インライン形式の脚注にはIDがないため、参照形式のIDと重ならない連番を振る。
+    private static func inlineFootnoteLabels(_ analysis: MarkdownAnalysis, usedIDs: Set<String>) -> [Int: String] {
+        var labels: [Int: String] = [:]
+        var next = 1
+        for note in analysis.footnotes.entries {
+            while usedIDs.contains(String(next)) { next += 1 }
+            labels[note.number] = String(next)
+            next += 1
+        }
+        return labels
     }
 
     private static func block(_ block: MarkdownBlock, analysis: MarkdownAnalysis,
@@ -68,7 +91,8 @@ enum MarkdownPlainTextExporter {
 
     private static func inline(_ markdown: String, analysis: MarkdownAnalysis,
                                options: MarkdownPlainTextOptions) -> String {
-        let references = replaceFootnoteReferences(in: markdown, include: options.footnotes)
+        let references = replaceFootnoteReferences(
+            in: analysis.footnotes.replacingInlineNotes(in: markdown), include: options.footnotes)
         let resolved = MarkdownRenderer.resolveReferences(
             in: MarkdownEmoji.replace(in: MarkdownInlineExtensions.plainText(in: references)),
             using: analysis.references)
