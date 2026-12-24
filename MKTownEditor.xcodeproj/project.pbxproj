@@ -83,6 +83,7 @@
 		A10000000000000000000029 /* MarkdownLinkDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000029 /* MarkdownLinkDiagnostics.swift */; };
 		A10000000000000000000030 /* PreviewScrollSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000030 /* PreviewScrollSync.swift */; };
 		A10000000000000000000031 /* PreviewTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000031 /* PreviewTypography.swift */; };
+		F21700000000000000000001 /* FallbackFontAssigner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F21700000000000000000101 /* FallbackFontAssigner.swift */; };
 		A100000000000000000000F7 /* PreviewThemePreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F7 /* PreviewThemePreset.swift */; };
 		A100000000000000000000F8 /* EditorThemePalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000000000000000000F8 /* EditorThemePalette.swift */; };
 		AA0136000000000000000007 /* ThemeColorEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0136000000000000000008 /* ThemeColorEditing.swift */; };
@@ -340,6 +341,7 @@
 		A20000000000000000000029 /* MarkdownLinkDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownLinkDiagnostics.swift; sourceTree = "<group>"; };
 		A20000000000000000000030 /* PreviewScrollSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewScrollSync.swift; sourceTree = "<group>"; };
 		A20000000000000000000031 /* PreviewTypography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewTypography.swift; sourceTree = "<group>"; };
+		F21700000000000000000101 /* FallbackFontAssigner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FallbackFontAssigner.swift; sourceTree = "<group>"; };
 		A200000000000000000000F7 /* PreviewThemePreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewThemePreset.swift; sourceTree = "<group>"; };
 		A200000000000000000000F8 /* EditorThemePalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorThemePalette.swift; sourceTree = "<group>"; };
 		AA0136000000000000000008 /* ThemeColorEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeColorEditing.swift; sourceTree = "<group>"; };
@@ -607,6 +609,7 @@
 				A20000000000000000000029 /* MarkdownLinkDiagnostics.swift */,
 				A20000000000000000000030 /* PreviewScrollSync.swift */,
 				A20000000000000000000031 /* PreviewTypography.swift */,
+				F21700000000000000000101 /* FallbackFontAssigner.swift */,
 				A200000000000000000000F7 /* PreviewThemePreset.swift */,
 				A200000000000000000000F8 /* EditorThemePalette.swift */,
 				AA0136000000000000000008 /* ThemeColorEditing.swift */,
@@ -1108,6 +1111,7 @@
 				A10000000000000000000029 /* MarkdownLinkDiagnostics.swift in Sources */,
 				A10000000000000000000030 /* PreviewScrollSync.swift in Sources */,
 				A10000000000000000000031 /* PreviewTypography.swift in Sources */,
+				F21700000000000000000001 /* FallbackFontAssigner.swift in Sources */,
 				A100000000000000000000F7 /* PreviewThemePreset.swift in Sources */,
 				A100000000000000000000F8 /* EditorThemePalette.swift in Sources */,
 				AA0136000000000000000007 /* ThemeColorEditing.swift in Sources */,

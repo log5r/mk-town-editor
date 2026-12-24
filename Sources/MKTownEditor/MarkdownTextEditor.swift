@@ -1607,6 +1607,8 @@ final class EditorTextView: NSTextView {
         observesSourceEdits = true
         NotificationCenter.default.addObserver(self, selector: #selector(sourceStorageDidChange(_:)),
             name: NSTextStorage.didProcessEditingNotification, object: textStorage)
+        // 本文フォントにない文字の代替フォントを、AppKit の補正より先に付ける。
+        textStorage?.delegate = self
     }
 
     func configureWrappedLineIndent(active: Bool, extraColumns: Int) {
@@ -3780,6 +3782,14 @@ extension EditorTextView {
             }
         }
         return ticks
+    }
+}
+
+extension EditorTextView: @MainActor NSTextStorageDelegate {
+    /// 本文の置き換え、入力、フォントの再設定は、すべてここを通る。
+    func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        FallbackFontAssigner.shared.assignFonts(in: textStorage, range: editedRange)
     }
 }
 

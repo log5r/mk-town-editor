@@ -1117,6 +1117,27 @@ final class HoverPreviewTextView: NSTextView {
     /// 一時属性を付けたことがあるか。付けた後に引用のない文字列へ変わったら、古い一時属性を外す。
     private var hasHiddenQuoteGlyphs = false
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        observeTextStorage()
+    }
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+        observeTextStorage()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        observeTextStorage()
+    }
+
+    /// 最初の文字列から代替フォントを付け、引用の縦線について覚えた結果も捨てられるよう、作った時点で設定する。
+    /// `layoutManager` に触れると TextKit 1 に切り替わるため、`textStorage` だけを使う。
+    private func observeTextStorage() {
+        textStorage?.delegate = self
+    }
+
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.control, .option, .command, .shift])
         let key = event.charactersIgnoringModifiers
@@ -1168,8 +1189,6 @@ final class HoverPreviewTextView: NSTextView {
     }
 
     private func containsQuoteBars() -> Bool {
-        // 文字列の変更を受け取り、覚えた結果を捨てる。
-        if textStorage?.delegate == nil { textStorage?.delegate = self }
         if let hasQuoteBars { return hasQuoteBars }
         let result = textStorage.map { PreviewQuoteBars.containsBars($0) } ?? false
         hasQuoteBars = result
@@ -1295,6 +1314,11 @@ final class HoverPreviewTextView: NSTextView {
 }
 
 extension HoverPreviewTextView: @MainActor NSTextStorageDelegate {
+    func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        FallbackFontAssigner.shared.assignFonts(in: textStorage, range: editedRange)
+    }
+
     func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
         hasQuoteBars = nil
