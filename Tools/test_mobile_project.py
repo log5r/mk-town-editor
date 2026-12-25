@@ -40,10 +40,13 @@ class MobileProjectTests(unittest.TestCase):
         expected = {str(p.relative_to(ROOT)) for directory in ("MKTownMobile", "MKTownMobileCore", "MKTownMarkdownCore")
                     for p in (ROOT / "Sources" / directory).glob("*.swift")}
         expected.update({"Sources/MKTownEditor/MarkdownDocument.swift",
-                         "Sources/MKTownEditor/MarkdownTextFormat.swift"})
+                         "Sources/MKTownEditor/MarkdownTextFormat.swift",
+                         "Sources/MKTownEditor/FallbackFontAssigner.swift"})
         self.assertEqual(sources, expected)
         for path in sources:
-            self.assertNotIn("import AppKit", (ROOT / path).read_text())
+            # AppKit may be imported only for macOS, next to the UIKit import for iOS.
+            text = (ROOT / path).read_text().replace("#if os(macOS)\nimport AppKit\n", "")
+            self.assertNotIn("import AppKit", text)
 
     def test_adaptive_layout_has_no_device_or_screen_size_assumptions(self):
         source = (ROOT / "Sources/MKTownMobile/MobileEditorWorkspace.swift").read_text()
@@ -115,6 +118,7 @@ class MobileProjectTests(unittest.TestCase):
     def test_document_sources_and_icon_use_the_desktop_file_references(self):
         for path in ("Sources/MKTownEditor/MarkdownDocument.swift",
                      "Sources/MKTownEditor/MarkdownTextFormat.swift",
+                     "Sources/MKTownEditor/FallbackFontAssigner.swift",
                      "Sources/MKTownMarkdownCore/MarkdownFrontMatter.swift", "Support/AppIcon.icon"):
             references = [key for key, obj in self.objects.items()
                           if obj.get("isa") == "PBXFileReference" and self.file_path(key) == path]

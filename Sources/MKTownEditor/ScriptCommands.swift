@@ -275,12 +275,14 @@ final class ScriptController: ObservableObject {
         logPanel?.makeKeyAndOrderFront(nil)
     }
 
-    private static func textView(_ text: String) -> NSScrollView {
+    static func textView(_ text: String) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         scroll.frame = NSRect(x: 0, y: 0, width: 520, height: 280)
         if let view = scroll.documentView as? NSTextView {
             view.isEditable = false
             view.isRichText = false
+            // ハングルの後の日本語に韓国語用の代替フォントが付かないようにする（#217）。
+            view.textStorage?.delegate = FallbackFontAssigner.shared
             view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
             view.textContainerInset = NSSize(width: 8, height: 8)
             view.string = text

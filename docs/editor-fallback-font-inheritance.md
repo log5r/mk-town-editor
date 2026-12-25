@@ -76,3 +76,4 @@
 ## 関連
 
 - [日本語入力の変換中に文字が消える問題](ime-composition-reset.md)
+- [ハングルの後の日本語が小さく描かれる問題](editor-mixed-script-fallback-font.md)

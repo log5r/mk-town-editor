@@ -52,8 +52,7 @@ enum MarkdownSlidePDFExporter {
         for slide in deck.slides {
             try Task.checkCancellation()
             let html = try await MarkdownHTMLExporter.renderAsync(slide, documentURL: documentURL, dialect: dialect)
-            let attributed = NSMutableAttributedString(attributedString: try await DocumentWork.loadHTML(html))
-            MarkdownMathRenderer.alignImportedMathAttachments(in: attributed)
+            let attributed = pageContent(try await DocumentWork.loadHTML(html))
             let pageView = MarkdownSlidePDFPage(frame: NSRect(x: 0, y: 0, width: 842, height: 595), content: attributed)
             guard let page = PDFDocument(data: pageView.dataWithPDF(inside: pageView.bounds))?.page(at: 0) else {
                 throw MarkdownSlidePDFError.invalidPage
@@ -74,9 +73,8 @@ enum MarkdownSlidePDFExporter {
                 .documentType: NSAttributedString.DocumentType.html,
                 .characterEncoding: String.Encoding.utf8.rawValue
             ]
-            let attributed = NSMutableAttributedString(attributedString: try NSAttributedString(
+            let attributed = pageContent(try NSAttributedString(
                 data: Data(html.utf8), options: options, documentAttributes: nil))
-            MarkdownMathRenderer.alignImportedMathAttachments(in: attributed)
             let pageView = MarkdownSlidePDFPage(frame: NSRect(x: 0, y: 0, width: 842, height: 595),
                                                 content: attributed)
             guard let page = PDFDocument(data: pageView.dataWithPDF(inside: pageView.bounds))?.page(at: 0) else {
@@ -85,6 +83,16 @@ enum MarkdownSlidePDFExporter {
             output.insert(page, at: output.pageCount)
         }
         guard output.write(to: destination) else { throw MarkdownSlidePDFError.writeFailed }
+    }
+
+    /// HTML から読み込んだ1枚分の文字列を、ページに描く形にする。
+    static func pageContent(_ imported: NSAttributedString) -> NSAttributedString {
+        let attributed = NSMutableAttributedString(attributedString: imported)
+        MarkdownMathRenderer.alignImportedMathAttachments(in: attributed)
+        // 文字列の描画では Core Text が代替フォントを選び、行頭や空白の後のハングルの代替フォントを
+        // 日本語に使い続ける。先に文字ごとの代替フォントを付ける（#217）。
+        FallbackFontAssigner.shared.assignFonts(in: attributed, range: NSRange(location: 0, length: attributed.length))
+        return attributed
     }
 }
 

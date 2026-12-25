@@ -212,7 +212,7 @@ struct GitDiffView: View {
     }
 }
 
-private struct GitDiffTextView: NSViewRepresentable {
+struct GitDiffTextView: NSViewRepresentable {
     let presentation: GitDiffPresentation
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -236,6 +236,8 @@ private struct GitDiffTextView: NSViewRepresentable {
         textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
                                                        height: CGFloat.greatestFiniteMagnitude)
         textView.setAccessibilityLabel(String(localized: "差分"))
+        // ハングルの後の日本語に韓国語用の代替フォントが付かないようにする（#217）。
+        textView.textStorage?.delegate = FallbackFontAssigner.shared
         update(textView, coordinator: context.coordinator)
         return scrollView
     }
