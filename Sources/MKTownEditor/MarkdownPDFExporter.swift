@@ -200,6 +200,9 @@ enum MarkdownPDFExporter {
         textView.textContainerInset = .zero
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        // HTML から読み込んだ文字列は、本文フォントにない文字にも本文フォントが付いている。
+        // ハングルの後の日本語に韓国語用の代替フォントが付かないようにする（#217）。
+        textView.textStorage?.delegate = FallbackFontAssigner.shared
         textView.textStorage?.setAttributedString(attributed)
         if layoutImmediately, let layoutManager = textView.layoutManager, let container = textView.textContainer {
             layoutManager.ensureLayout(for: container)

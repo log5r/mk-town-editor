@@ -339,6 +339,22 @@ struct MobileMarkdownTextView: UIViewRepresentable {
     final class EditorTextView: UITextView {
         var findSessionDidChange: ((Bool) -> Void)?
 
+        override init(frame: CGRect, textContainer: NSTextContainer?) {
+            super.init(frame: frame, textContainer: textContainer)
+            observeDisplayedParagraphs()
+        }
+
+        required init?(coder: NSCoder) {
+            super.init(coder: coder)
+            observeDisplayedParagraphs()
+        }
+
+        /// Lets `textContentStorage(_:textParagraphWith:)` choose the fonts of displayed paragraphs.
+        /// `textLayoutManager` is read without touching `layoutManager`, so the view stays on TextKit 2.
+        private func observeDisplayedParagraphs() {
+            (textLayoutManager?.textContentManager as? NSTextContentStorage)?.delegate = self
+        }
+
         // UITextView is the delegate of its built-in UIFindInteraction. The SDK declares these
         // as optional protocol methods, so call UIKit's implementation only when it exists.
         override func findInteraction(_ interaction: UIFindInteraction, didBegin session: UIFindSession) {
@@ -354,6 +370,20 @@ struct MobileMarkdownTextView: UIViewRepresentable {
             }
             findSessionDidChange?(false)
         }
+    }
+}
+
+extension MobileMarkdownTextView.EditorTextView: @MainActor NSTextContentStorageDelegate {
+    /// Core Text keeps the Korean fallback font of Hangul for the Japanese that follows it at the
+    /// start of a line or after a space, so the kana look smaller (issue #217). The displayed
+    /// paragraph gets a fallback font chosen for each character. The text storage keeps the body
+    /// font: a fallback font stored there would become `font` and the typing attributes.
+    /// See docs/editor-mixed-script-fallback-font.md.
+    func textContentStorage(_ textContentStorage: NSTextContentStorage,
+                            textParagraphWith range: NSRange) -> NSTextParagraph? {
+        guard let storage = textContentStorage.textStorage,
+              let text = FallbackFontAssigner.shared.displayText(for: storage, range: range) else { return nil }
+        return NSTextParagraph(attributedString: text)
     }
 }
 

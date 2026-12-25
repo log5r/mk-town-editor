@@ -8,7 +8,7 @@ iOS版の追加時には別のプロジェクトを作っていたが、OSごと
 
 SDK・対応プラットフォーム・最低OSバージョンは各ターゲットのDebugとReleaseに設定する。プロジェクト共通の設定には置かず、macOS向けの設定がiOSターゲットに継承されることを防ぐ。元のiOSプロジェクトの共通コンパイラ設定は、iOSのアプリ・テスト両ターゲットへ移した。
 
-`MarkdownDocument.swift`、`MarkdownTextFormat.swift`、`Support/AppIcon.icon`は、両アプリのビルドフェーズから同じファイル参照を使う。iOSの画面・解析・テストはそれぞれのディレクトリのグループで管理する。Bundle IdentifierとInfo.plistはOSごとに保持する。
+`MarkdownDocument.swift`、`MarkdownTextFormat.swift`、`FallbackFontAssigner.swift`、`Support/AppIcon.icon`は、両アプリのビルドフェーズから同じファイル参照を使う。両方のOSでコンパイルするソースでは、`import AppKit`を`#if os(macOS)`の中に置く。iOSの画面・解析・テストはそれぞれのディレクトリのグループで管理する。Bundle IdentifierとInfo.plistはOSごとに保持する。
 
 ## ローカル署名設定
 

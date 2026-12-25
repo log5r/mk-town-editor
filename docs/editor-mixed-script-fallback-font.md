@@ -2,6 +2,8 @@
 
 macOS版の編集画面で、ハングルの直後に続く日本語が、周りの日本語より小さく描かれた（[issue #217](https://github.com/log5r/mk-town-editor/issues/217)）。文字サイズの設定と保存される本文は変わらない。日本語に韓国語用の代替フォントが付くことによる、表示だけの問題である。プレビューでも同じことが起きていた。
 
+その後の調査で、PDF 書き出しなどの macOS版のほかの表示と、iPhone版の編集画面でも起きることがわかり、あわせて直した（[編集画面とプレビュー以外の表示](#編集画面とプレビュー以外の表示)、[iPhone版の編集画面](#iphone版の編集画面)）。
+
 ## 再現条件
 
 既定のフォント設定（システム等幅、13pt）で、次の本文の書類を開く。
@@ -76,12 +78,65 @@ Core Text に文字列を渡してフォントを選ばせる方法では、同�
 
 - 編集画面: `EditorTextView` が自分のテキストストレージのデリゲートになる。すべての init が通る `observeSourceEdits()` で設定する。`EditorTextView` を作るのは `MarkdownTextEditor.makeNSView` だけで、分割表示でもペインごとに別のテキストストレージを持つ。テキストストレージを差し替える箇所はない。
 - プレビュー: `HoverPreviewTextView` は、引用の縦線のために以前からテキストストレージのデリゲートだった。デリゲートの設定を、縦線を調べるときから init に移し、最初の文字列から処理が働くようにした。全体を1つのビューで描く表示と、ブロックごとに描く構造化プレビューの両方がこのビューを使う。処理は `layoutManager` に触れないので、TextKit 2 のまま描画する。
+- そのほかの `NSTextView`: 自分ではテキストストレージのデリゲートにならないビューは、`FallbackFontAssigner.shared` をデリゲートにする。`shared` は `NSTextStorageDelegate` に適合していて、編集された範囲に同じ処理を行う。`NSTextStorage.delegate` は弱参照だが、`shared` は解放されない。
+
+## 編集画面とプレビュー以外の表示
+
+macOS版で利用者の文章を表示するほかの箇所を、`例えば、「다음」（次の）のような接続副詞 abc` と `- 다음のような` を表示して調べた。
+
+| 箇所 | 描き方 | 結果 | 対応 |
+| --- | --- | --- | --- |
+| Git 履歴の差分（`GitDiffTextView`） | `NSTextView` | 編集画面と同じ形で起きる | 直した |
+| スクリプトの実行ログと内容の確認（`ScriptController.textView`） | `NSTextView` | 同上 | 直した |
+| 画像取り込みシートの認識結果（`RecognizedTextEditor`） | `NSTextView`（編集できる） | 同上。まとめての挿入でも起きる | 直した |
+| PDF 書き出しと印刷（`MarkdownPDFExporter.makeView`） | `NSTextView` | 同上。見出しと箇条書きでも起きる | 直した |
+| スライドの PDF 書き出し（`MarkdownSlidePDFPage`） | `NSAttributedString.draw` | 行頭か、英数字・空白の後のハングルに続く日本語で起きる | 直した |
+| アウトラインのファイル名（`WorkspaceOutlineCell`） | `NSTextField` | スライドと同じ形で起きる | 直していない |
+| 検索の入力欄（`DocumentSearchField`） | `NSTextField` とフィールドエディタ | 同上 | 直していない |
+
+`NSTextView` の4か所は、テキストストレージが属性を補正するので、編集画面と同じく `」（次の）のような接` が Apple SD Gothic Neo になった。`FallbackFontAssigner.shared` をテキストストレージのデリゲートにして直した。PDF 書き出しは HTML から読み込んだ文字列を使う。読み込んだ文字列は、同期（`NSAttributedString(data:options:documentAttributes:)`）でも非同期（`NSAttributedString.loadFromHTML`）でも、本文フォントにない文字に本文フォントが付いたままなので、同じ処理が働く。
+
+`NSAttributedString.draw` と `NSTextField` は `NSTextStorage` を使わず、Core Text が代替フォントを選ぶ。起きるのは[Core Text に任せても直らない](#core-text-に任せても直らない)に書いた場合で、行が日本語で始まる `例えば、「다음」（次の）のような` では起きず、`다음のような`、`- 다음のような`、`abc 다음のような` で起きる。13ptのシステムフォントで、ハングルの後の `のような` の幅は48.0ptに対して45.0ptだった。Core Text も、本文フォントで表示できる文字（半角スペース、英数字）を挟むと代替フォントを選び直すので、処理の対象の絞り方は変えなくてよい。
+
+スライドは、描く前の `NSMutableAttributedString` に `assignFonts(in:range:)` を行う（`MarkdownSlidePDFExporter.pageContent`）。Core Text は、付いているフォントで表示できる文字のフォントを変えない。
+
+`NSTextField` は直していない。ファイル名や検索語がハングルで始まるか、英数字・空白の後のハングルに日本語が続くときだけ起きる。システムの文字列描画が選ぶフォントによる表示で、このアプリが属性を付けた結果ではない。直す場合の案は[残っている問題](#残っている問題)に書く。
+
+## iPhone版の編集画面
+
+iPhone版の編集画面（`MobileMarkdownTextView` の `UITextView`）でも起きる。ただし macOS版の編集画面とは起き方が違う。
+
+`UITextView` は TextKit 2 で描き、テキストストレージのフォントを補正しない。本文を設定しても、ストレージの `.font` は全文が本文フォントのままである。代替フォントは、レイアウトのときに Core Text が選ぶ。そのため、起きるのはスライドや `NSTextField` と同じ場合になる。
+
+| 本文 | 結果 |
+| --- | --- |
+| `例えば、「다음」（次の）のような接続副詞` | 起きない |
+| `다음のような`、`- 다음のような`、`日本語 다음のような` | 起きる |
+
+17ptの等幅のシステムフォントで、ハングルの後のかなの幅は16.0ptに対して14.7ptだった。レイアウトのたびに選び直すので、1文字ずつ入力しても起きる。本文フォントがシステム等幅、システム、Menlo、Courier New、セリフ、Georgia、丸ゴシックのときに起き、ヒラギノの3書体では起きない。
+
+### ストレージのフォントは変えない
+
+macOS版と同じくテキストストレージのデリゲートから `.font` を付けると、表示は直るが、次の副作用が出た。
+
+- `UITextView.font` が先頭の文字の代替フォントを返す。
+- 入力属性（`typingAttributes`）のフォントが直前の文字の代替フォントになる。日本語の直後に入力した英数字がヒラギノで入り、等幅でなくなる。
+
+AppKit が補正で付ける代替フォントには元のフォント（`NSOriginalFont`）が記録され、プレーンテキストの `NSTextView` の入力属性は本文フォントに保たれる。`UITextView` にはこの仕組みがない。
+
+### 修正
+
+表示する段落だけに代替フォントを付ける。`EditorTextView` が自分の `NSTextContentStorage` のデリゲートになり、`textContentStorage(_:textParagraphWith:)` で、段落の文字列の複写に代替フォントを付けた `NSTextParagraph` を返す。複写は `FallbackFontAssigner.displayText(for:range:)` が作る。代替フォントが混ざらない段落では `nil` を返し、UIKit の既定の段落を使わせる。ストレージ、`font`、入力属性は本文フォントのまま変わらない。フォントや文字サイズを変えたときは、UIKit が段落を作り直すので、同じ処理が働く。
+
+処理は macOS版と共有する。`FallbackFontAssigner.swift` は、フォントの型を `FallbackFont`（macOS では `NSFont`、iOS では `UIFont`）として両方の OS でコンパイルでき、[Xcode のプロジェクト](xcode-project-structure.md)で両アプリのターゲットに登録している。iPhone版のアプリは Swift Package のターゲットに入っていないので、`Package.swift` は変えていない。
 
 ## 残っている問題
 
 - IME の変換中の文字列がハングルで始まり、日本語も含んだまま1回で確定されると、確定後の全体が Apple SD Gothic Neo になる。原因は今回と異なる。AppKit は確定した文字に、変換中の先頭の文字に付いていた代替フォントを引き継がせる。処理は各文字の `.font` を本文フォントとして扱うので、この引き継ぎを直せない。変換中の表示は正しい。`setMarkedText` と `insertText` による再現で確認したもので、実際の IME でこの操作になる場面は見つけていない。
-- 編集画面とプレビュー以外で `NSTextView` や文字列の描画を使う箇所は、再現を確認していない。PDF 書き出し、Git 履歴の差分、スクリプトのログ、画像取り込みシート、スライド、アウトラインと検索の `NSTextField` が候補である。
-- iPhone版は確認していない。
+- アウトラインのファイル名と検索の入力欄（`NSTextField`）は、文字列がハングルで始まるか、英数字・空白の後のハングルに日本語が続くときに、日本語が Apple SD Gothic Neo で描かれる。直す場合、表示だけの欄（アウトライン、編集中でない検索欄）は、本文フォントを付けた文字列に `assignFonts(in:range:)` を行い、`attributedStringValue` に設定すればよい。編集中の検索欄はフィールドエディタ（共有の `NSTextView`）が描く。フィールドエディタのテキストストレージは属性を補正しなかったので、iPhone版と同じく表示用の段落に付ける方法が要るとみているが、確かめていない。
+- PDF 書き出しのヘッダーに描く書類名（`PDFTextView.pageHeader`）と、SwiftUI の `Text` で描く箇所（iPhone版のプレビューを含む）は調べていない。どちらも Core Text が代替フォントを選ぶので、`NSTextField` と同じ場合に起きると見込む。
+- スクリプトの実行ログは、表示中のログの先頭の文字が日本語のとき、次のログの英数字まで日本語の代替フォントで描かれる。`view.string` での置き換えが先頭の文字の属性を全文に引き継ぐためで、[日本語の後に挿入した記号が代替フォントで細く描かれる問題](editor-fallback-font-inheritance.md)と同じ原因である。今回の処理の有無によらず起きる。
+- iPhone版は、シミュレータ（iPhone Duo）のテストと描画した画像で確かめた。実機では確かめていない。変換中の文字列（`setMarkedText`）は、ハングルの後でも日本語の代替フォントで描かれた。変換中の下線は、シミュレータでは処理の有無によらず描かれなかったので、実機の IME での表示は確かめていない。
 
 ## 検証
 
@@ -103,12 +158,34 @@ Core Text に文字列を渡してフォントを選ばせる方法では、同�
 
 処理を何もしない状態にすると、19件のうち14件が失敗する。残る5件は、変えてはいけない動作の検査である。
 
+`FallbackFontAssignerTests` には、表示用の複写（`displayText(for:range:)`）が同じ範囲への `assignFonts` の結果と一致して元の文字列を変えないことと、`shared` をテキストストレージのデリゲートにしたときに働くことの検査もある。
+
+`AuxiliaryViewMixedScriptFontTests` は、編集画面とプレビュー以外の箇所を確かめる。
+
+- Git 履歴の差分と画像取り込みシートの認識結果を `NSHostingView` に載せたとき。認識結果では、混在した文字列を1回で挿入したときも確かめる。
+- スクリプトのログを作ったときと、`string` を置き換えたとき。
+- PDF 書き出しのビューの本文、箇条書き、見出し。同期と非同期の両方の読み込みで確かめる。
+- スライドのページに描く文字列。`CTLine` が、ハングルで始まる行のかなを日本語の代替フォントで描くことも検査する。
+
+デリゲートの設定とスライドの処理を外すと、5件すべてが失敗する。
+
+iPhone版は、iOS シミュレータで実行する `MobileMixedScriptFontTests` で確かめる。ストレージのフォントは変わらないので、レイアウトに使われる段落（`NSTextLayoutFragment.textElement`）のフォントと、文字の幅（`firstRect(for:)`）を調べる。
+
+- 本文を設定したとき。システム等幅、システム、Menlo、セリフで確かめる。
+- フォントと文字サイズ（Dynamic Type）を切り替えたとき。
+- 1文字ずつ入力したときと、外部から本文が変わったとき。日本語の直後に入力した英数字が本文フォントのままであることも検査する。
+- どの場合も、ストレージ、`font`、入力属性が本文フォントのままで、TextKit 2 のまま描くこと。
+- ヒラギノ角ゴシックを本文フォントにしたときは、日本語のフォントが変わらないこと。
+
+段落のデリゲートの設定を外すと、4件のうち3件が失敗する。残る1件は、変えてはいけない動作の検査である。
+
 テストを書くときは次の点に注意する。
 
 - フォント名は OS で変わる。期待値は、同じ本文フォントで `の` や `다` だけを補正したときのフォントにする。
 - ハングルの代替フォントが日本語に続く環境であることを前提として確認し、満たさなければ `XCTSkip` する。
 - 処理の結果を調べるときは、`NSMutableAttributedString` に処理を行ってから `NSTextStorage` に入れて補正する。`NSTextStorage` に直接処理を行うと、属性を読んだ時点で AppKit の補正が先に走る。
-- 新しく `NSTextView` で利用者の文章を表示するときは、テキストストレージのデリゲートから `FallbackFontAssigner.shared.assignFonts(in:range:)` を呼ぶ。
+- 新しく `NSTextView` で利用者の文章を表示するときは、`FallbackFontAssigner.shared` をテキストストレージのデリゲートにする。ビューがすでにデリゲートのときは、`textStorage(_:willProcessEditing:range:changeInLength:)` から `FallbackFontAssigner.shared.assignFonts(in:range:)` を呼ぶ。
+- iOS では、ストレージのフォントではなく、表示する段落のフォントと文字の幅を調べる。前提は、`CTLine` が `다の` の `の` にハングルの代替フォントを選ぶことで確認する。
 
 ## 関連
 

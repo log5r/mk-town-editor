@@ -80,6 +80,35 @@ final class FallbackFontAssignerTests: XCTestCase {
         XCTAssertFalse(names[3...].contains(mono.fontName))
     }
 
+    /// 表示用の複写は、同じ範囲に `assignFonts` を行った結果と一致し、元の文字列を変えない。
+    func testDisplayTextMatchesAssignedFontsWithoutChangingTheSource() throws {
+        try FallbackFontTestSupport.requireInheritedFallback(base: mono)
+        let source = "前の行\n- 다음のような abc\n次の行"
+        let text = NSMutableAttributedString(string: source, attributes: [.font: mono])
+        let original = NSAttributedString(attributedString: text)
+        let paragraph = (source as NSString).paragraphRange(for: NSRange(location: 5, length: 0))
+        let assigner = FallbackFontAssigner()
+        let display = try XCTUnwrap(assigner.displayText(for: text, range: paragraph))
+        XCTAssertEqual(text, original)
+        XCTAssertEqual(display, assigned(source, font: mono).attributedSubstring(from: paragraph))
+        XCTAssertNotEqual(display, original.attributedSubstring(from: paragraph))
+        // 代替フォントが1種類の段落には、差し替える文字列がない。
+        XCTAssertNil(assigner.displayText(for: text, range: NSRange(location: 0, length: 4)))
+        XCTAssertNil(assigner.displayText(for: text, range: NSRange(location: 0, length: 0)))
+    }
+
+    /// 自分でデリゲートにならない `NSTextView` は、共有のインスタンスをテキストストレージのデリゲートにする。
+    func testSharedAssignerWorksAsTextStorageDelegate() throws {
+        try FallbackFontTestSupport.requireInheritedFallback(base: mono)
+        let storage = NSTextStorage()
+        storage.delegate = FallbackFontAssigner.shared
+        storage.setAttributedString(NSAttributedString(string: "- 다음のような", attributes: [.font: mono]))
+        try FallbackFontTestSupport.assertFonts(in: storage, base: mono)
+        storage.replaceCharacters(in: NSRange(location: 0, length: 0),
+                                  with: NSAttributedString(string: "다음（次の）\n", attributes: [.font: mono]))
+        try FallbackFontTestSupport.assertFonts(in: storage, base: mono)
+    }
+
     /// 長い文書は区切って読む。サロゲートペアや混在部分が区切りに重なっても結果は変わらない。
     func testMixedTextAcrossReadBoundaries() throws {
         try FallbackFontTestSupport.requireInheritedFallback(base: mono)

@@ -289,7 +289,7 @@ private struct ImageImportSheet: View {
 }
 
 /// SwiftUI's TextEditor selection binding requires macOS 15. Keep native selection and IME on macOS 14.
-private struct RecognizedTextEditor: NSViewRepresentable {
+struct RecognizedTextEditor: NSViewRepresentable {
     let session: ImageImportSession
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session) }
@@ -299,6 +299,8 @@ private struct RecognizedTextEditor: NSViewRepresentable {
         guard let view = scroll.documentView as? NSTextView else { return scroll }
         view.isRichText = false
         view.allowsUndo = true
+        // ハングルの後の日本語に韓国語用の代替フォントが付かないようにする（#217）。
+        view.textStorage?.delegate = FallbackFontAssigner.shared
         view.font = .preferredFont(forTextStyle: .body)
         view.textContainerInset = NSSize(width: 6, height: 6)
         view.setAccessibilityLabel(String(localized: "認識結果"))
