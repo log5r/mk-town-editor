@@ -217,7 +217,8 @@ final class EditorCommandTests: XCTestCase {
         view.setSelectedRange(selection)
         XCTAssertTrue(EditorCommand.paletteMatches("", in: model).contains(command))
         XCTAssertTrue(EditorShortcutRegistry.commands.contains(command))
-        XCTAssertEqual(Set(EditorCommand.textTransformations.map(\.toolbarIdentifier)).count, 11)
+        XCTAssertEqual(Set(EditorCommand.textTransformations.map(\.toolbarIdentifier)).count,
+                       EditorTextTransformation.allCases.count)
 
         command.perform(on: model)
         let decomposed = "か\u{3099}👩‍💻\nハ\u{309A}"
@@ -229,6 +230,56 @@ final class EditorCommandTests: XCTestCase {
         view.isEditable = false
         view.setSelectedRange(selection)
         XCTAssertFalse(command.canExecute(in: model))
+        withExtendedLifetime(coordinator) {}
+    }
+
+    func testWhitespaceCommandsAreAvailableForTheActiveEditorAndUndoAsSingleEdits() throws {
+        let original = "前\t\r\n🙂a\t\tb\t\nc\u{00A0}d\r\n後\t"
+        var document = try MarkdownDocument(data: Data(original.utf8))
+        let binding = Binding(get: { document }, set: { document = $0 })
+        let view = EditorTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        window.makeFirstResponder(view)
+        defer { window.contentView = nil }
+        view.allowsUndo = true
+        view.string = document.text
+        let model = MarkdownEditorModel()
+        let coordinator = MarkdownTextEditor.Coordinator(text: binding.text, model: model, document: binding)
+        coordinator.textView = view
+        view.delegate = coordinator
+        model.connect(view)
+        let paste = EditorCommand.pasteNormalizingWhitespace
+        let clean = EditorCommand.transformSelection(.normalizeWhitespace)
+        XCTAssertFalse(clean.canExecute(in: model))
+        XCTAssertTrue(paste.canExecute(in: model))
+        let selection = (view.string as NSString).range(of: "🙂a\t\tb\t\nc\u{00A0}d")
+        view.setSelectedRange(selection)
+        for command in [clean, paste] {
+            XCTAssertTrue(EditorCommand.paletteMatches("", in: model).contains(command))
+            XCTAssertTrue(EditorShortcutRegistry.commands.contains(command))
+        }
+
+        clean.perform(on: model)
+        XCTAssertEqual(view.selectedRange(), (view.string as NSString).range(of: "🙂a b\nc d"))
+        XCTAssertEqual(try document.encodedData(), Data("前\t\r\n🙂a b\nc d\r\n後\t".utf8))
+        let undo = try XCTUnwrap(view.undoManager)
+        undo.undo()
+        XCTAssertEqual(try document.encodedData(), Data(original.utf8))
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        view.imagePasteboard = board
+        XCTAssertTrue(board.setString("a\tb\t", forType: .string))
+        view.setSelectedRange(selection)
+        paste.perform(on: model)
+        XCTAssertEqual(view.string, "前\t\na b\n後\t")
+        undo.undo()
+        XCTAssertEqual(try document.encodedData(), Data(original.utf8))
+        view.isEditable = false
+        view.setSelectedRange(selection)
+        XCTAssertFalse(clean.canExecute(in: model))
+        XCTAssertFalse(paste.canExecute(in: model))
         withExtendedLifetime(coordinator) {}
     }
 

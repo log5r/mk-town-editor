@@ -410,6 +410,44 @@ final class EditorMultiCursorEditingTests: XCTestCase {
         withExtendedLifetime(coordinator) {}
     }
 
+    func testWhitespacePasteReplacesAllSelectionsAndMovesCaretsInOneUndo() throws {
+        let (view, window) = makeEditor("one\ntwo")
+        defer { window.contentView = nil }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        XCTAssertTrue(board.setString("🙂\ttext\t", forType: .string))
+        view.imagePasteboard = board
+        view.setEditorSelectedRanges([NSRange(location: 0, length: 3), NSRange(location: 7, length: 0)])
+
+        view.pasteNormalizingWhitespace()
+
+        XCTAssertEqual(view.string, "🙂 text\ntwo🙂 text")
+        XCTAssertEqual(view.editorSelectedRanges, carets(7, 18))
+        let manager = try XCTUnwrap(view.undoManager)
+        manager.undo()
+        XCTAssertEqual(view.string, "one\ntwo")
+        manager.redo()
+        XCTAssertEqual(view.string, "🙂 text\ntwo🙂 text")
+    }
+
+    func testWhitespacePasteDoesNotInterruptComposition() {
+        let (view, window) = makeEditor("ab")
+        defer { window.contentView = nil }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        XCTAssertTrue(board.setString("one\ttwo", forType: .string))
+        view.imagePasteboard = board
+        view.setSelectedRange(NSRange(location: 1, length: 0))
+        view.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0),
+                           replacementRange: NSRange(location: NSNotFound, length: 0))
+
+        view.pasteNormalizingWhitespace()
+
+        XCTAssertTrue(view.hasMarkedText())
+        XCTAssertEqual(view.string, "aにほb")
+        XCTAssertEqual(view.editorSelectedRanges, carets(3))
+    }
+
     func testCopyUsesEverySelectedRangeWhenThePrimarySelectionIsACaret() {
         let (view, window) = makeEditor("a12bc34d")
         defer { window.contentView = nil }
