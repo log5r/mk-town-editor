@@ -365,6 +365,8 @@ struct MarkdownCommands: Commands {
                 .disabled(printDocumentAction == nil)
         }
         CommandGroup(after: .pasteboard) {
+            commandButton(.pasteNormalizingWhitespace)
+                .disabled(!(NSApp.keyWindow?.firstResponder is EditorTextView))
             Button("改行コードを保持してペースト") {
                 (NSApp.keyWindow?.firstResponder as? EditorTextView)?.pastePreservingNewlines()
             }
@@ -592,6 +594,8 @@ struct MarkdownCommands: Commands {
                 .disabled(documentSearchActions?.clearHighlights == nil)
             Divider()
             Menu("空白と字下げ") {
+                commandButton(.transformSelection(.normalizeWhitespace))
+                    .disabled(!editorHasTextSelection)
                 commandButton(.trimTrailingWhitespace)
                 commandButton(.convertIndentationToSpaces)
                 commandButton(.convertIndentationToTabs)
@@ -605,7 +609,8 @@ struct MarkdownCommands: Commands {
                 commandButton(.sortLinesWithOptions)
             }
             Menu("字種とUnicodeの変換") {
-                ForEach(EditorCommand.textTransformations, id: \.self) { command in
+                ForEach(EditorCommand.textTransformations.filter { $0 != .transformSelection(.normalizeWhitespace) },
+                        id: \.self) { command in
                     commandButton(command)
                 }
             }

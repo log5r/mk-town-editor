@@ -68,7 +68,13 @@ final class EditorInvisibleCharactersTests: XCTestCase {
     }
 
     func testPasteNormalizesOrPreservesClipboardNewlinesThroughUndoAndRedo() throws {
-        for preserve in [false, true] {
+        let clipboard = "甲\t乙\t\r丙\u{00A0}丁\r\n戊\n"
+        let cases: [(paste: (EditorTextView) -> Void, expected: String)] = [
+            ({ $0.paste(nil) }, "一\r\n甲\t乙\t\r\n丙\u{00A0}丁\r\n戊\r\n二\r\n"),
+            ({ $0.pastePreservingNewlines() }, "一\r\n\(clipboard)二\r\n"),
+            ({ $0.pasteNormalizingWhitespace() }, "一\r\n甲 乙\r\n丙 丁\r\n戊\r\n二\r\n"),
+        ]
+        for (paste, expected) in cases {
             var document = try MarkdownDocument(data: Data("一\r\n🙂\n二\r\n".utf8))
             let binding = Binding(get: { document }, set: { document = $0 })
             let editor = EditorTextView(frame: NSRect(x: 0, y: 0, width: 240, height: 120))
@@ -84,14 +90,16 @@ final class EditorInvisibleCharactersTests: XCTestCase {
             editor.delegate = coordinator
             let board = NSPasteboard.withUniqueName()
             defer { board.releaseGlobally() }
-            board.setString("甲\r乙\r\n丙\n", forType: .string)
+            board.setString(clipboard, forType: .string)
+            let changeCount = board.changeCount
             editor.imagePasteboard = board
             editor.setSelectedRange((document.text as NSString).range(of: "🙂\n"))
 
-            if preserve { editor.pastePreservingNewlines() } else { editor.paste(nil) }
+            paste(editor)
 
-            let expected = preserve ? "一\r\n甲\r乙\r\n丙\n二\r\n" : "一\r\n甲\r\n乙\r\n丙\r\n二\r\n"
-            XCTAssertEqual(editor.string, "一\n甲\n乙\n丙\n二\n")
+            XCTAssertEqual(board.changeCount, changeCount)
+            XCTAssertEqual(board.string(forType: .string), clipboard)
+            XCTAssertEqual(editor.string, MarkdownTextFormat.normalizedText(expected))
             XCTAssertEqual(try document.encodedData(), Data(expected.utf8))
             editor.undoManager?.undo()
             XCTAssertEqual(editor.string, "一\n🙂\n二\n")
@@ -106,5 +114,29 @@ final class EditorInvisibleCharactersTests: XCTestCase {
             XCTAssertEqual(try document.encodedData(), Data("一\n🙂\n二\n".utf8))
             withExtendedLifetime(coordinator) {}
         }
+    }
+
+    func testWhitespacePasteLeavesSelectionIntactWhenThereIsNoUsableTextOrEditorIsReadOnly() {
+        let editor = EditorTextView()
+        editor.string = "keep"
+        let selection = NSRange(location: 0, length: 4)
+        editor.setSelectedRange(selection)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        editor.imagePasteboard = board
+        editor.onImagePaste = { _ in XCTFail("Text paste must not import an image") }
+        XCTAssertTrue(board.setData(Data([0x89]), forType: .png))
+        editor.pasteNormalizingWhitespace()
+        board.clearContents()
+        XCTAssertTrue(board.setString("\u{200B}", forType: .string))
+        editor.pasteNormalizingWhitespace()
+        XCTAssertEqual(editor.string, "keep")
+        XCTAssertEqual(editor.selectedRange(), selection)
+
+        editor.isEditable = false
+        board.clearContents()
+        XCTAssertTrue(board.setString("one\ttwo", forType: .string))
+        editor.pasteNormalizingWhitespace()
+        XCTAssertEqual(editor.string, "keep")
     }
 }

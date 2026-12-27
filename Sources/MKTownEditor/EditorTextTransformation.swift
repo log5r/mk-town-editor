@@ -12,6 +12,7 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
     case nfd
     case nfkc
     case nfkd
+    case normalizeWhitespace
 
     struct WidthCharacters: OptionSet, Sendable {
         let rawValue: Int
@@ -29,6 +30,16 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
     private static let referenceLink = try! NSRegularExpression(
         pattern: #"!?(?:\[((?:\\.|[^\\\]\n])+)\])(?:\[((?:\\.|[^\\\]\n])*)\])?"#
     )
+    // Tabs and alignment spaces in a quote or list prefix can determine the nesting depth.
+    private static let markdownPrefix = try! NSRegularExpression(
+        pattern: #"(?m)^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)?"#
+    )
+
+    static func normalizingWhitespaceForPaste(_ raw: String, dialect: MarkdownDialect) -> String {
+        let source = MarkdownTextFormat.normalizedText(raw)
+        let range = NSRange(location: 0, length: source.utf16.count)
+        return normalizeWhitespace.replacement(in: source, range: range, dialect: dialect) ?? source
+    }
 
     func replacement(in source: String, range: NSRange, widthCharacters: WidthCharacters = .all,
                      protectsMarkdown: Bool = true, dialect: MarkdownDialect = .extended) -> String? {
@@ -38,10 +49,11 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
               Self.isScalarBoundary(range.location, in: text),
               Self.isScalarBoundary(NSMaxRange(range), in: text) else { return nil }
         let original = text.substring(with: range)
-        let result = protectsMarkdown
+        // The character-conversion preference does not apply to the whitespace commands.
+        let result = (protectsMarkdown || self == .normalizeWhitespace)
             ? replacingUnprotectedText(in: source, text: text, range: range,
                                        widthCharacters: widthCharacters, dialect: dialect)
-            : transform(original, widthCharacters: widthCharacters)
+            : transform(in: text, range: range, widthCharacters: widthCharacters)
         // Swift String equality treats both canonical forms as equal.
         return result.utf16.elementsEqual(original.utf16) ? nil : result
     }
@@ -55,6 +67,18 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
         let analysis = MarkdownAnalysis(source, dialect: dialect)
         var protectedRanges = analysis.references.values.map(\.sourceRange)
         var inlineScopes = analysis.footnotes.definitionRanges
+        if self == .normalizeWhitespace {
+            if let frontMatter = analysis.frontMatter { protectedRanges.append(frontMatter.sourceRange) }
+            let lines = text.lineRange(for: range)
+            protectedRanges += Self.markdownPrefix.matches(in: source, range: lines).map(\.range)
+            if dialect == .extended, source.contains("[[") {
+                protectedRanges += WorkspaceWikiLinks.links(in: source, analysis: analysis).map(\.targetRange)
+                // An embed can name a section as well as a file.
+                protectedRanges += WorkspaceDocumentEmbed.links(in: source, analysis: analysis).map {
+                    text.lineRange(for: $0.targetRange)
+                }
+            }
+        }
         for block in analysis.blocks where NSIntersectionRange(block.sourceRange, range).length > 0 {
             switch block.kind {
             case .codeBlock:
@@ -62,7 +86,9 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
             case .paragraph, .heading, .unorderedList, .orderedList:
                 inlineScopes.append(block.sourceRange)
             case .table:
-                if let table = block.table {
+                if self == .normalizeWhitespace {
+                    protectedRanges.append(block.sourceRange)
+                } else if let table = block.table {
                     inlineScopes += MarkdownTableEditing.cellSourceRanges(
                         in: text, table: table, startingAt: block.sourceRange.location)
                 }
@@ -73,7 +99,15 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
         }
         // Pair backticks only inside an inline block, never with those from a separate code block.
         for scope in inlineScopes where NSIntersectionRange(scope, range).length > 0 {
-            let inline = Self.protectedInlineRanges(in: text.substring(with: scope), references: analysis.references)
+            let fragment = text.substring(with: scope)
+            var inline = Self.protectedInlineRanges(in: fragment, references: analysis.references)
+            if self == .normalizeWhitespace, dialect == .extended, fragment.contains("$") {
+                if MarkdownMath.displayFormula(fragment) != nil {
+                    protectedRanges.append(scope)
+                    continue
+                }
+                inline += MarkdownMath.inlineProofingRanges(in: fragment).filter { !$0.isUnfinished }.map(\.range)
+            }
             protectedRanges += inline.map { NSRange(location: scope.location + $0.location, length: $0.length) }
         }
         let full = NSRange(location: 0, length: text.length)
@@ -90,13 +124,11 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
         var result = ""
         var cursor = range.location
         for protected in protectedOffsets.rangeView {
-            let unprotected = text.substring(with: NSRange(cursor..<protected.lowerBound))
-            result += transform(unprotected, widthCharacters: widthCharacters)
+            result += transform(in: text, range: NSRange(cursor..<protected.lowerBound), widthCharacters: widthCharacters)
             result += text.substring(with: NSRange(protected))
             cursor = protected.upperBound
         }
-        let remainder = text.substring(with: NSRange(cursor..<NSMaxRange(range)))
-        result += transform(remainder, widthCharacters: widthCharacters)
+        result += transform(in: text, range: NSRange(cursor..<NSMaxRange(range)), widthCharacters: widthCharacters)
         return result
     }
 
@@ -155,8 +187,10 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
         return result
     }
 
-    private func transform(_ text: String, widthCharacters: WidthCharacters) -> String {
+    private func transform(in source: NSString, range: NSRange, widthCharacters: WidthCharacters) -> String {
+        let text = source.substring(with: range)
         switch self {
+        case .normalizeWhitespace: return Self.normalizedWhitespace(in: source, range: range)
         case .uppercase: return text.uppercased()
         case .lowercase: return text.lowercased()
         case .capitalized: return Self.capitalizeWordStarts(in: text)
@@ -171,6 +205,63 @@ enum EditorTextTransformation: String, CaseIterable, Sendable {
             return text.decomposedStringWithCompatibilityMapping.precomposedStringWithCanonicalMapping
         case .nfkd: return text.decomposedStringWithCompatibilityMapping
         }
+    }
+
+    private enum Spacing {
+        case separator, invisible
+
+        init?(_ unit: unichar) {
+            switch unit {
+            // C0/C1 controls except line endings, ASCII space and typographic spaces.
+            // Keep ideographic spaces, joiners, variation selectors and bidi controls intact.
+            case 0...9, 11...12, 14...32, 0x7F...0x84, 0x86...0xA0,
+                 0x1680, 0x2000...0x200A, 0x202F, 0x205F:
+                self = .separator
+            case 0x00AD, 0x200B, 0xFEFF: // soft hyphen, zero-width space, embedded BOM
+                self = .invisible
+            default: return nil
+            }
+        }
+    }
+
+    private static func normalizedWhitespace(in text: NSString, range: NSRange) -> String {
+        var result = ""
+        var unchanged = range.location
+        var cursor = range.location
+        let end = NSMaxRange(range)
+        while cursor < end {
+            let start = cursor
+            var hasSeparator = false
+            var trailingSpaces = 0
+            while cursor < end, let kind = Spacing(text.character(at: cursor)) {
+                if kind == .separator { hasSeparator = true }
+                trailingSpaces = text.character(at: cursor) == 32 ? trailingSpaces + 1 : 0
+                cursor += 1
+            }
+            if cursor == start { cursor += 1; continue }
+            let length = cursor - start
+            if length == 1 && trailingSpaces == 1 { continue }
+
+            // Selection edges and protected inline spans are not line boundaries.
+            let before = start > 0 ? text.character(at: start - 1) : nil
+            let after = cursor < text.length ? text.character(at: cursor) : nil
+            if let before, Spacing(before) != nil { continue }
+            if let after, Spacing(after) != nil { continue }
+            let replacement: String
+            switch after {
+            case nil, 10, 13, 0x85, 0x2028, 0x2029:
+                // Do not create a Markdown hard break by exposing a backslash or two spaces.
+                if trailingSpaces == length { continue }
+                replacement = trailingSpaces >= 2 ? "  " : before == 92 ? " " : ""
+            default:
+                replacement = hasSeparator ? " " : ""
+            }
+            result += text.substring(with: NSRange(unchanged..<start))
+            result += replacement
+            unchanged = cursor
+        }
+        result += text.substring(with: NSRange(unchanged..<end))
+        return result
     }
 
     private static func capitalizeWordStarts(in text: String) -> String {

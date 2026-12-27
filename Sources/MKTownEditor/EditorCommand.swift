@@ -39,6 +39,7 @@ enum EditorCommand: Hashable {
     case taskList
     case indentList
     case outdentList
+    case pasteNormalizingWhitespace
     case trimTrailingWhitespace
     case convertIndentationToSpaces
     case convertIndentationToTabs
@@ -82,6 +83,7 @@ enum EditorCommand: Hashable {
         case .joinLines: "join-lines"
         case .sortLinesWithOptions: "sort-lines-with-options"
         case .selectNextOccurrence: "select-next-occurrence"
+        case .pasteNormalizingWhitespace: "paste-normalizing-whitespace"
         case .trimTrailingWhitespace: "trim-trailing-whitespace"
         case .convertIndentationToSpaces: "convert-indentation-to-spaces"
         case .convertIndentationToTabs: "convert-indentation-to-tabs"
@@ -103,7 +105,8 @@ enum EditorCommand: Hashable {
         .codeBlock(language: nil), .horizontalRule, .comment,
         .tableOfContents, .duplicateLines, .moveLinesUp, .moveLinesDown,
         .deleteLines, .sortLinesAscending, .reverseLines, .removeDuplicateLines, .joinLines,
-        .sortLinesWithOptions, .trimTrailingWhitespace, .convertIndentationToSpaces, .convertIndentationToTabs,
+        .sortLinesWithOptions, .pasteNormalizingWhitespace, .trimTrailingWhitespace,
+        .convertIndentationToSpaces, .convertIndentationToTabs,
         .expandSelection, .shrinkSelection, .selectNextOccurrence, .toggleFold,
         .unfoldAll, .find, .inspectUnicode, .insertUnicode
     ] + textTransformations + MarkdownCodeLanguage.allCases.map { .codeBlock(language: $0) }
@@ -157,6 +160,8 @@ enum EditorCommand: Hashable {
         case .taskList: String(localized: "タスクリスト")
         case .indentList: String(localized: "インデントを増やす")
         case .outdentList: String(localized: "インデントを減らす")
+        case .pasteNormalizingWhitespace: String(localized: "空白を整えてペースト")
+        case .transformSelection(.normalizeWhitespace): String(localized: "選択範囲の空白を整える")
         case .trimTrailingWhitespace: String(localized: "行末の空白を削除")
         case .convertIndentationToSpaces: String(localized: "字下げをスペースに変換")
         case .convertIndentationToTabs: String(localized: "字下げをタブに変換")
@@ -222,6 +227,7 @@ enum EditorCommand: Hashable {
         case .taskList: "checklist"
         case .indentList: "increase.indent"
         case .outdentList: "decrease.indent"
+        case .pasteNormalizingWhitespace: "doc.on.clipboard"
         case .trimTrailingWhitespace: "text.alignleft"
         case .convertIndentationToSpaces: "space"
         case .convertIndentationToTabs: "arrow.right.to.line"
@@ -266,7 +272,7 @@ enum EditorCommand: Hashable {
         case .unorderedList: ("8", [.command, .shift])
         case .orderedList: ("7", [.command, .shift])
         case .taskList: ("9", [.command, .shift])
-        case .indentList, .outdentList, .trimTrailingWhitespace,
+        case .indentList, .outdentList, .pasteNormalizingWhitespace, .trimTrailingWhitespace,
              .convertIndentationToSpaces, .convertIndentationToTabs: nil
         // ⌥⌘T shows or hides the toolbar; Notes uses ⇧⌘U to check an item.
         case .toggleTaskCompletion: ("u", [.command, .shift])
@@ -303,6 +309,10 @@ enum EditorCommand: Hashable {
     func canExecute(in model: MarkdownEditorModel?) -> Bool {
         if self == .find { return model?.hasActiveEditor == true }
         if self == .inspectUnicode { return model?.canInspectUnicode == true }
+        if self == .pasteNormalizingWhitespace {
+            return model?.textView is EditorTextView &&
+                (model?.canExecuteCommand == true || model?.canExecuteMultiSelectionCommand == true)
+        }
         if model?.canExecuteMultiSelectionCommand == true {
             switch self {
             case .bold, .italic, .strikethrough, .inlineCode,
@@ -374,6 +384,7 @@ enum EditorCommand: Hashable {
         case .taskList: model.apply(.taskList)
         case .indentList: model.changeIndentation(.indent)
         case .outdentList: model.changeIndentation(.outdent)
+        case .pasteNormalizingWhitespace: (model.textView as? EditorTextView)?.pasteNormalizingWhitespace()
         case .trimTrailingWhitespace: model.trimTrailingWhitespace()
         case .convertIndentationToSpaces: model.convertIndentation(to: .spaces)
         case .convertIndentationToTabs: model.convertIndentation(to: .tabs)

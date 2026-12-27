@@ -3180,13 +3180,26 @@ final class EditorTextView: NSTextView {
     }
 
     func pastePreservingNewlines() {
+        pasteClipboardText(preservingNewlines: true)
+    }
+
+    func pasteNormalizingWhitespace() {
+        pasteClipboardText(preservingNewlines: false) { raw in
+            EditorTextTransformation.normalizingWhitespaceForPaste(
+                raw, dialect: commandModel?.markdownDialect ?? .extended)
+        }
+    }
+
+    private func pasteClipboardText(preservingNewlines: Bool, transform: (String) -> String = { $0 }) {
         guard isEditable, !hasMarkedText(),
               let raw = imagePasteboard.string(forType: .string) else { return }
+        let value = transform(raw)
+        guard !value.isEmpty else { return }
         if let ranges = rangesForMultipleEdit {
-            replaceMultipleSelections(in: ranges, with: raw, preservingNewlines: true)
+            replaceMultipleSelections(in: ranges, with: value, preservingNewlines: preservingNewlines)
             return
         }
-        pasteText(raw, from: imagePasteboard, preservingNewlines: true)
+        pasteText(value, from: imagePasteboard, preservingNewlines: preservingNewlines)
     }
 
     // AppKit's pasteboard marker says that the clipboard text can be treated as whole words.

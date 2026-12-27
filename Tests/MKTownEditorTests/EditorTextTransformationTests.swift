@@ -2,6 +2,67 @@ import XCTest
 @testable import MKTownEditor
 
 final class EditorTextTransformationTests: XCTestCase {
+    func testPDFQuoteKeepsSourceLinesAndPreviewsWithOneSpaceBetweenWords() throws {
+        let input = "“It\twill\twork\tuntil\tthey\taccuse\t\n"
+            + "you\tof\tusing\ta\tsecond\tcomputer\tor\tyour\tphone.\tThere’s\tno\tway\tto\tcompletely\tsolve\tthe\t\n"
+            + "problem.”\t"
+        let expected = "“It will work until they accuse\n"
+            + "you of using a second computer or your phone. There’s no way to completely solve the\n"
+            + "problem.”"
+        let pasted = EditorTextTransformation.normalizingWhitespaceForPaste(input, dialect: .extended)
+        XCTAssertEqual(pasted, expected)
+        let block = try XCTUnwrap(MarkdownAnalysis(pasted).blocks.first)
+        XCTAssertEqual(MarkdownRenderer.paragraphContent(block), expected.replacingOccurrences(of: "\n", with: " "))
+        XCTAssertEqual(MarkdownRenderer.paragraphContent(block, preservesSoftLineBreaks: true), expected)
+        XCTAssertNil(EditorTextTransformation.normalizeWhitespace.replacement(
+            in: pasted, range: NSRange(location: 0, length: pasted.utf16.count)))
+    }
+
+    func testNormalizingWhitespacePreservesWritingSystemsAndRemovesExtractionArtifacts() {
+        let original = "　日👩🏽‍💻本\u{200D}語\u{200C}葛\u{E0100}\u{2060}e\u{301}"
+        let source = "\u{FEFF}one\t \u{00A0}two\u{202F}three\u{2009}\u{2002}four  five\u{0002}six"
+            + "\nco\u{00AD}op\u{200B}erate \u{200B} \(original)"
+        assertTransform(.normalizeWhitespace, source, to: "one two three four five six\ncooperate \(original)")
+    }
+
+    func testNormalizingWhitespaceProtectsMarkdownAndBothSidesOfInlineCode() {
+        let header = "---\ntitle: A\tB\n---\n\n"
+        let blocks = "\n\n~~~text\na\tb\t\n~~~\n\n    indented\tcode\n\n"
+            + "| A | B |\n| --- | --- |\n| a\tb | x |\n"
+        let link = "[label](<file  name.md>)"
+        let body = ">  -\tone\ttwo\t`a\tb`\tthree\t\(link)\tfour\t"
+        let cleaned = ">  -\tone two `a\tb` three \(link) four"
+        let result = EditorTextTransformation.normalizingWhitespaceForPaste(header + body + blocks, dialect: .extended)
+        XCTAssertEqual(result, header + cleaned + blocks)
+    }
+
+    func testNormalizingWhitespaceDoesNotChangeHardBreaksOrCreateNewOnes() throws {
+        let source = "one  \ntwo\t  \nthree  \t\nfour\\\t\nfive\\\nsix\t\n\nseven\t"
+        let cleaned = "one  \ntwo  \nthree\nfour\\ \nfive\\\nsix\n\nseven"
+        let result = EditorTextTransformation.normalizingWhitespaceForPaste(source, dialect: .extended)
+        XCTAssertEqual(result, cleaned)
+        let before = try XCTUnwrap(MarkdownAnalysis(source).blocks.first)
+        let after = try XCTUnwrap(MarkdownAnalysis(result).blocks.first)
+        XCTAssertEqual(after.lineBreaks, before.lineBreaks)
+    }
+
+    func testNormalizingWhitespacePreservesWikiTargetsEmbedsAndFormulas() {
+        let protected = "\n\n![[My  Note#Part  Two]]\n\n$$\nx\t+\ty\n$$"
+        let input = "see\t[[My  Note|read\tme]]\tand\t$x\t+\ty$" + protected
+        let expected = "see [[My  Note|read me]] and $x\t+\ty$" + protected
+        XCTAssertEqual(EditorTextTransformation.normalizingWhitespaceForPaste(input, dialect: .extended), expected)
+    }
+
+    func testNormalizingPartialSelectionUsesActualLineBoundariesAndCodeContext() {
+        let input = "🙂a\tb`x\ty`\tc\n\tdef  \t\ng"
+        let normalize = EditorTextTransformation.normalizeWhitespace
+        for (selected, expected) in [("\t", " "), ("x\ty`\t", "x\ty` "), ("\tdef  \t", "\tdef")] {
+            XCTAssertEqual(normalize.replacement(in: input, range: (input as NSString).range(of: selected)), expected)
+        }
+        let lastTab = (input as NSString).range(of: "\t", options: .backwards)
+        XCTAssertNil(normalize.replacement(in: input, range: lastTab))
+    }
+
     func testCaseConversionHandlesExpansionAndKeepsOtherWordLetters() {
         assertTransform(.uppercase, "Straße と 👩‍💻", to: "STRASSE と 👩‍💻")
         assertTransform(.lowercase, "ÉCOLE test", to: "école test")

@@ -2241,6 +2241,26 @@
         }
       }
     },
+    "空白を整えてペースト" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste and Normalize Whitespace"
+          }
+        }
+      }
+    },
+    "選択範囲の空白を整える" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Normalize Whitespace in Selection"
+          }
+        }
+      }
+    },
     "改行コードを保持してペースト" : {
       "localizations" : {
         "en" : {
