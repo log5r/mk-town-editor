@@ -278,16 +278,16 @@ struct EditorPreferencesView: View {
         }
     }
 
-    private func editorLayoutNumber(_ title: LocalizedStringKey, value: Binding<Int>,
-                                    in range: ClosedRange<Int>) -> some View {
+    func editorLayoutNumber(_ title: LocalizedStringKey, value: Binding<Int>,
+                            in range: ClosedRange<Int>) -> some View {
         LabeledContent(title) {
             HStack {
                 TextField(title, value: value, format: .number)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 64)
                 Stepper(title, value: value, in: range)
-                    .labelsHidden()
             }
+            .labelsHidden()
         }
     }
 
