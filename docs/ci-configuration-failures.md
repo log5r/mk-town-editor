@@ -1,6 +1,6 @@
 # CIの設定検査と検証方法
 
-CIの`Script tests`ジョブ（`bash Tools/ci.sh python`）は、アプリをビルドせずに設定ファイルの整合性を検査する。この検査で失敗したときの読み方と、手元での確かめ方をまとめる。
+CIの`Script tests and iOS build`ジョブにあるPythonテスト（`bash Tools/ci.sh python`）は、アプリをビルドせずに設定ファイルの整合性を検査する。この検査で失敗したときの読み方と、手元での確かめ方をまとめる。
 
 2026-10-10のコミット`82c10e1`で直した2件の失敗が、この検査のもとになっている。当時の実行ログは残っていないため、原因の説明はそのコミットの差分と追加したテストに基づく。
 
@@ -83,4 +83,4 @@ python3 Tools/test_docs_links.py
 plutil -lint MKTownEditor.xcodeproj/project.pbxproj
 ```
 
-CIで失敗した場合は、Actionsの`ci-results-script-tests`アーティファクトにある`script-tests.log`で、失敗したテスト名を確認する。
+CIで失敗した場合は、Actionsの`ci-results-script-tests`アーティファクトにある`script-tests.log`で、失敗したテスト名を確認する。同じジョブのiOSコンパイルは`mobile-build.log`に記録される。

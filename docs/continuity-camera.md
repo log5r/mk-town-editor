@@ -29,7 +29,7 @@ macOS版で挿入位置をクリックし、「編集」メニューか本文の
 - 挿入直前に書類、ペイン、本文の一致と編集可否を確認します。処理中のキャンセルやエラーで本文に挿入できなかった場合は、今回の処理で作った画像だけを削除します。[ほかのアプリによる変更を残す](workspace-operation-rollback.md)ため、ファイルの識別子や更新情報が保存時と異なる場合は削除を見送ります。
 - `ImageTextRecognizerTests` は固定の文字配置を画像に描画し、実際の認識器で日英混在の横書き、右列から左列へ読む日本語の縦書き、白紙を検証します。機種や認識言語が非対応の場合は実認識のテストをスキップします。`ImageImportSourceTests` と `ImageImportSessionTests` はPDFのページ選択、回転、保存、取り消し、キャンセル、挿入先の変化を検証します。
 
-[macOS 27.0.1のCI](https://github.com/log5r/mk-town-editor/actions/runs/50460516552/job/155698793279)では、VisionKitが機種と言語をサポートしていると判定しても、日英の横書きと日本語の縦書きがどちらも空の結果になりました。macOS 27以降の通常テストでは、アプリの実装を通さずにVisionKitに別の英文画像を渡し、これも空になった場合は実認識の3件をスキップします。CIでは別途macOS 26の「Live Text」ジョブで `MKTOWN_REQUIRE_LIVE_TEXT=1` を指定し、事前判定によるスキップを禁止して同じテストを実行します。
+[macOS 27.0.1のCI](https://github.com/log5r/mk-town-editor/actions/runs/50460516552/job/155698793279)では、VisionKitが機種と言語をサポートしていると判定しても、日英の横書きと日本語の縦書きがどちらも空の結果になりました。macOS 27以降の通常テストでは、アプリの実装を通さずにVisionKitに別の英文画像を渡し、これも空になった場合は実認識の3件をスキップします。認識器・テスト・検証スクリプト・CI設定の変更時やCIの手動実行時は、macOS 26の「Live Text」ジョブで `MKTOWN_REQUIRE_LIVE_TEXT=1` を指定し、事前判定によるスキップを禁止して同じテストを実行します。
 
 macOS 26のXcodeでは[アプリの別の機能のコンパイルで失敗した](https://github.com/log5r/mk-town-editor/actions/runs/50461583831/job/155702161670)ため、専用ジョブでは[検証スクリプト](../Tools/test-live-text.sh)で認識器とテストの2ファイルを一時パッケージにコピーします。アプリ全体との組み合わせは従来のmacOS 27のジョブで検証します。
 
