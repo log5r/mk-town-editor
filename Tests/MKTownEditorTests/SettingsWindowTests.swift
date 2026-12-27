@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import MKTownEditor
 
@@ -201,6 +202,33 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertFalse(scroll.rulersVisible)
         EditorLayoutOptions().apply(to: text, in: scroll)
         XCTAssertTrue(scroll.rulersVisible)
+    }
+
+    /// グループ形式のフォームで数値欄に項目名が重複すると、狭い欄内で折り返して行が高くなる。
+    func testLayoutNumberTitlesFitOnOneLineInGroupedForm() throws {
+        let preferences = EditorPreferencesView(settingsStore: makeStore())
+        let titles: [LocalizedStringKey] = [
+            "幅", "折り返し行の追加字下げ（桁）", "ページガイドの位置（桁）", "文末の余白（画面の高さに対する%）"
+        ]
+        var heights = [Int: CGFloat]()
+        let form = Form {
+            Section {
+                ForEach(titles.indices, id: \.self) { index in
+                    preferences.editorLayoutNumber(titles[index], value: .constant(10), in: 1...500)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[index] = $0 }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 600, height: 520)
+        let host = NSHostingView(rootView: form)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let singleLineHeight = try XCTUnwrap(heights[0])
+        XCTAssertGreaterThan(singleLineHeight, 0)
+        for index in titles.indices.dropFirst() {
+            XCTAssertEqual(try XCTUnwrap(heights[index]), singleLineHeight, accuracy: 1, "項目 \(index)")
+        }
     }
 
     func testSettingsAreSplitIntoTabsWithoutASaveButton() throws {
