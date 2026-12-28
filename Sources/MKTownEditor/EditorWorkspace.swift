@@ -204,7 +204,8 @@ struct EditorWorkspace: View {
     @State private var deferredPaletteCommand: EditorCommand?
     /// スクロール・選択のたびに書き換わる補助状態。変更でビュー全体を再評価しないよう参照型で保持する。
     @State private var transientState = EditorWorkspaceTransientState()
-    @State private var cloudMonitor: WorkspaceDirectoryMonitor?
+    @State private var documentMonitor: WorkspaceDirectoryMonitor?
+    @State private var externalChanges = ExternalDocumentChanges()
     @StateObject private var analysisStore = DocumentAnalysisStore()
     /// 選択範囲・節の統計はステータスバーの子ビューだけが監視する。
     @State private var statusStore = DocumentStatusStore()
@@ -531,6 +532,9 @@ struct EditorWorkspace: View {
                     ImageImportPresentation(session: session, model: editorModel,
                                             fileURL: fileURL, canApply: canApplyEdit)
                         .id(session.id)
+                }
+                ExternalDocumentChangeBar(changes: externalChanges, document: $document) { change in
+                    checkExternalChanges(reload: change)
                 }
                 editorContent
                 if !focusMode.isActive {
@@ -1477,6 +1481,10 @@ struct EditorWorkspace: View {
 
     private var lifecycleView: some View {
         alertView
+        .background(HostWindowReader { window in
+            externalChanges.window = window
+            if window != nil { checkExternalChanges() }
+        })
         .onAppear {
             if !workspaceViewActive {
                 workspaceViewActive = true
@@ -1499,7 +1507,7 @@ struct EditorWorkspace: View {
             receivePendingDocumentLink()
             receivePendingSearchPosition()
             workspaceStore.refresh()
-            monitorCloudDocument(fileURL)
+            monitorDocument(fileURL)
             refreshCloudStatus()
             if let fileURL {
                 settingsStore.migrateLegacyMode(legacyMode, for: fileURL)
@@ -1528,6 +1536,7 @@ struct EditorWorkspace: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshCloudStatus()
+            checkExternalChanges()
             workspaceStore.refreshIfRootUnavailable()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
@@ -1562,7 +1571,7 @@ struct EditorWorkspace: View {
         .onChange(of: fileURL) { oldURL, newURL in
             selectedFileURL = nil
             if oldURL != nil, oldURL != newURL { collaboration.stop() }
-            monitorCloudDocument(newURL)
+            monitorDocument(newURL)
             refreshCloudStatus()
             detachedPreview.updateDocumentURL(newURL)
             // A pending save captured the old URL; it would recreate state under that path
@@ -1721,8 +1730,9 @@ struct EditorWorkspace: View {
         }
         .onDisappear {
             transientState.positionSaveTask?.cancel()
-            cloudMonitor?.stop()
-            cloudMonitor = nil
+            documentMonitor?.stop()
+            documentMonitor = nil
+            externalChanges.stop()
             cloudStatusLoad.cancel()
             analysisStore.cancel()
         }
@@ -2619,11 +2629,22 @@ struct EditorWorkspace: View {
         }
     }
 
-    private func monitorCloudDocument(_ url: URL?) {
-        cloudMonitor?.stop()
-        cloudMonitor = url.map { url in
-            WorkspaceDirectoryMonitor(root: url.deletingLastPathComponent()) { refreshCloudStatus() }
+    private func monitorDocument(_ url: URL?) {
+        documentMonitor?.stop()
+        externalChanges.stop()
+        documentMonitor = url.map { url in
+            WorkspaceDirectoryMonitor(root: url.deletingLastPathComponent(), fileName: url.lastPathComponent) {
+                refreshCloudStatus()
+                checkExternalChanges()
+            }
         }
+        checkExternalChanges()
+    }
+
+    private func checkExternalChanges(reload: ExternalDocumentChanges.Conflict? = nil) {
+        guard let fileURL, externalChanges.window != nil, workspaceViewActive else { return }
+        externalChanges.check(url: fileURL, document: $document, session: sourceEditorSession,
+                              locked: { workspaceStore.isDocumentLocked(fileURL) }, reload: reload)
     }
 
     private func schedulePositionSave() {

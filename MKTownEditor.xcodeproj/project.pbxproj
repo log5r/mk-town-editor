@@ -184,6 +184,7 @@
 		A10000000000000000000096 /* GitHistorySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000095 /* GitHistorySheet.swift */; };
 		A10000000000000000000097 /* GitCommitSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000096 /* GitCommitSheet.swift */; };
 		A10000000000000000000098 /* CloudFileStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000097 /* CloudFileStatus.swift */; };
+		EDCD00000000000000000001 /* ExternalDocumentChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDCD00000000000000000002 /* ExternalDocumentChanges.swift */; };
 		A10000000000000000000099 /* CloudFileStatusSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000098 /* CloudFileStatusSheet.swift */; };
 		F12700000000000000000200 /* ScriptEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000100 /* ScriptEditor.swift */; };
 		F12700000000000000000201 /* UserScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12700000000000000000101 /* UserScript.swift */; };
@@ -441,6 +442,7 @@
 		A20000000000000000000095 /* GitHistorySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHistorySheet.swift; sourceTree = "<group>"; };
 		A20000000000000000000096 /* GitCommitSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitCommitSheet.swift; sourceTree = "<group>"; };
 		A20000000000000000000097 /* CloudFileStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudFileStatus.swift; sourceTree = "<group>"; };
+		EDCD00000000000000000002 /* ExternalDocumentChanges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalDocumentChanges.swift; sourceTree = "<group>"; };
 		A20000000000000000000098 /* CloudFileStatusSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudFileStatusSheet.swift; sourceTree = "<group>"; };
 		F12700000000000000000100 /* ScriptEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptEditor.swift; sourceTree = "<group>"; };
 		F12700000000000000000101 /* UserScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserScript.swift; sourceTree = "<group>"; };
@@ -721,6 +723,7 @@
 				A20000000000000000000095 /* GitHistorySheet.swift */,
 				A20000000000000000000096 /* GitCommitSheet.swift */,
 				A20000000000000000000097 /* CloudFileStatus.swift */,
+				EDCD00000000000000000002 /* ExternalDocumentChanges.swift */,
 				A20000000000000000000098 /* CloudFileStatusSheet.swift */,
 				F12700000000000000000100 /* ScriptEditor.swift */,
 				F12700000000000000000101 /* UserScript.swift */,
@@ -1222,6 +1225,7 @@
 				A10000000000000000000096 /* GitHistorySheet.swift in Sources */,
 				A10000000000000000000097 /* GitCommitSheet.swift in Sources */,
 				A10000000000000000000098 /* CloudFileStatus.swift in Sources */,
+				EDCD00000000000000000001 /* ExternalDocumentChanges.swift in Sources */,
 				A10000000000000000000099 /* CloudFileStatusSheet.swift in Sources */,
 				F12700000000000000000200 /* ScriptEditor.swift in Sources */,
 				F12700000000000000000201 /* UserScript.swift in Sources */,

@@ -161,6 +161,28 @@ final class EditorSourceSplitTests: XCTestCase {
         XCTAssertEqual(reopenedSecondary.string, "first\nsecond / third\nfourth!")
     }
 
+    func testExternalReplacementPreservesEachPanesScrollAndSelections() throws {
+        let body = String(repeating: "1234567890\n", count: 500)
+        let editors = HostedEditors(document: MarkdownDocument(text: body))
+        defer { editors.close() }
+        let (primary, secondary) = try editors.panes()
+        let panes = [(primary, 110, CGFloat(260)), (secondary, 550, CGFloat(900))]
+        for (view, start, top) in panes {
+            view.layoutManager?.ensureLayout(for: try XCTUnwrap(view.textContainer))
+            view.setSelectedRange(NSRange(location: start, length: 3))
+            let clip = try XCTUnwrap(view.enclosingScrollView?.contentView)
+            clip.scroll(to: NSPoint(x: 0, y: top))
+            XCTAssertEqual(clip.bounds.origin.y, top, accuracy: 1)
+        }
+        editors.document.value = MarkdownDocument(text: body + "changed")
+        editors.renderChanges()
+        for (view, start, top) in panes {
+            XCTAssertEqual(view.string, body + "changed")
+            XCTAssertEqual(view.selectedRange(), NSRange(location: start, length: 3))
+            XCTAssertEqual(try XCTUnwrap(view.enclosingScrollView).contentView.bounds.origin.y, top, accuracy: 1)
+        }
+    }
+
     func testMarkedTextStaysInTheComposingPaneUntilCommit() throws {
         let editors = HostedEditors(document: MarkdownDocument(text: "本文"))
         defer { editors.close() }
@@ -174,6 +196,7 @@ final class EditorSourceSplitTests: XCTestCase {
         editors.renderChanges()
 
         XCTAssertTrue(secondary.hasMarkedText())
+        XCTAssertTrue(editors.host.rootView.session.hasMarkedText)
         XCTAssertEqual(secondary.string, "本文にほんご")
         XCTAssertFalse(primary.hasMarkedText())
         XCTAssertEqual(primary.string, "本文")
@@ -181,6 +204,7 @@ final class EditorSourceSplitTests: XCTestCase {
 
         editors.undo.event { secondary.insertText("日本語", replacementRange: selection) }
         XCTAssertFalse(secondary.hasMarkedText())
+        XCTAssertFalse(editors.host.rootView.session.hasMarkedText)
         XCTAssertEqual(secondary.string, "本文日本語")
         XCTAssertEqual(primary.string, "本文日本語")
         XCTAssertEqual(editors.document.value.text, "本文日本語")

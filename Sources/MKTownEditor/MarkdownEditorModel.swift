@@ -432,14 +432,14 @@ final class MarkdownEditorModel: ObservableObject {
         }
     }
 
-    func restoreScroll(in scrollView: NSScrollView) {
+    func restoreScroll(in scrollView: NSScrollView, to requestedOrigin: NSPoint? = nil) {
         guard let view = scrollView.documentView as? NSTextView else { return }
         let state = sourcePanes.values.first { $0.view === view }
-        if let state, state.revealsSelectionOnAttach, view.window != nil {
+        if requestedOrigin == nil, let state, state.revealsSelectionOnAttach, view.window != nil {
             state.revealsSelectionOnAttach = false
             view.scrollRangeToVisible(view.selectedRange())
         } else {
-            let origin = state?.scrollOrigin ?? scrollOrigin
+            let origin = requestedOrigin ?? state?.scrollOrigin ?? scrollOrigin
             let viewport = NSRect(origin: origin, size: scrollView.contentView.bounds.size)
             // 初期表示では未配置の行がビューの高さに含まれない。スクロール位置が
             // 現在の高さで切り詰められないよう、復元先までの行を先に配置する。
