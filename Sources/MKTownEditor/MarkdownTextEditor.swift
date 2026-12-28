@@ -261,6 +261,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             return
         }
         let selections = textView.editorSelectedRanges
+        let origin = scrollView.contentView.bounds.origin
         textView.clearFolds()
         textView.approvedEdit = nil
         textView.replaceEditorText(with: text)
@@ -278,6 +279,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             if !restored.contains(range) { restored.append(range) }
         }
         textView.setEditorSelectedRanges(restored, affinity: .upstream)
+        model.restoreScroll(in: scrollView, to: origin)
         textView.refreshHighlights()
         Task { @MainActor [weak scrollView, weak model] in
             guard let scrollView, let model,
@@ -941,6 +943,15 @@ final class MarkdownEditorSession {
     }
 
     fileprivate func finishTyping() { typing = nil }
+
+    var hasMarkedText: Bool {
+        coordinators.allObjects.contains { $0.textView?.hasMarkedText() == true }
+    }
+
+    func didReloadDocument() {
+        finishTyping()
+        fallbackUndoManager.removeAllActions()
+    }
 
     fileprivate func canEdit(in editor: EditorTextView) -> Bool {
         !coordinators.allObjects.contains { $0.textView !== editor && $0.textView?.hasMarkedText() == true }

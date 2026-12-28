@@ -52,8 +52,8 @@ struct MarkdownDocument: FileDocument {
     private(set) var saveWhitespaceConfiguration = MarkdownSaveWhitespaceConfiguration()
     // FileDocument writes a copy of this value. Keep the save revision in shared
     // storage so the editor can close a typing undo group at that save point.
-    private var serializedSaves = OSAllocatedUnfairLock(initialState: 0)
-    var saveRevision: Int { serializedSaves.withLock { $0 } }
+    private(set) var diskHistory = DocumentDiskHistory()
+    var saveRevision: Int { diskHistory.revision }
     private(set) var encoding: MarkdownTextEncoding = .utf8
     private(set) var pendingEncodingData: Data?
     private var hasUTF16BOM = false
@@ -63,13 +63,23 @@ struct MarkdownDocument: FileDocument {
         var byteCount: Int? { try? document.encodedData().count }
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.document.encoding == rhs.document.encoding &&
-                lhs.document.hasUTF16BOM == rhs.document.hasUTF16BOM &&
-                lhs.document.pendingEncodingData == rhs.document.pendingEncodingData &&
-                lhs.document.originalFile?.data == rhs.document.originalFile?.data &&
-                lhs.document.format == rhs.document.format &&
-                MarkdownTextFormat.identicalText(lhs.document.text, rhs.document.text)
+            lhs.document.contents == rhs.document.contents
         }
+    }
+
+    /// A value snapshot without the shared save history. Text equality preserves exact code points.
+    struct Contents: Equatable, Sendable {
+        let text: MarkdownSourceText
+        let format: MarkdownTextFormat
+        let encoding: MarkdownTextEncoding
+        let hasUTF16BOM: Bool
+        let pendingEncodingData: Data?
+        let originalData: Data?
+    }
+
+    var contents: Contents {
+        Contents(text: MarkdownSourceText(text), format: format, encoding: encoding,
+                 hasUTF16BOM: hasUTF16BOM, pendingEncodingData: pendingEncodingData, originalData: originalFile?.data)
     }
 
     // CP932 has multiple byte sequences for some characters. Opening and saving an
@@ -104,6 +114,7 @@ struct MarkdownDocument: FileDocument {
         if encoding != .utf8 {
             originalFile = OriginalFile(data: data, text: text, format: format)
         }
+        diskHistory.accept(data, contents: contents)
     }
 
     // Only an interactive DocumentGroup open can ask the user to choose an encoding.
@@ -231,9 +242,9 @@ struct MarkdownDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         #if os(macOS)
-        let wrapper = FileWrapper(regularFileWithContents: try dataForSave())
-        serializedSaves.withLock { $0 += 1 }
-        return wrapper
+        let data = try dataForSave()
+        diskHistory.serialized(data, contents: contents)
+        return FileWrapper(regularFileWithContents: data)
         #else
         return FileWrapper(regularFileWithContents: try encodedData())
         #endif

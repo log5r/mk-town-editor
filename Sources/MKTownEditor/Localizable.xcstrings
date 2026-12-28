@@ -1,6 +1,96 @@
 {
   "sourceLanguage" : "ja",
   "strings" : {
+    "ファイルが外部で変更されました" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file was modified outside the editor."
+          }
+        }
+      }
+    },
+    "編集中の内容を維持" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep My Edits"
+          }
+        }
+      }
+    },
+    "差分を確認…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Changes…"
+          }
+        }
+      }
+    },
+    "ファイルを再読み込みできませんでした" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t reload the file."
+          }
+        }
+      }
+    },
+    "外部変更の確認" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review External Changes"
+          }
+        }
+      }
+    },
+    "− 編集中の文書　＋ ディスク版" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "− Current edits    + On disk"
+          }
+        }
+      }
+    },
+    "本文は同じです。文字コードや改行が異なる可能性があります。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The text is identical. The encoding or line endings may differ."
+          }
+        }
+      }
+    },
+    "再読み込みすると、未保存の編集は失われます。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reloading will discard your unsaved edits."
+          }
+        }
+      }
+    },
+    "再読み込み" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload"
+          }
+        }
+      }
+    },
     "iPhoneまたはiPadから挿入" : {
       "localizations" : {
         "en" : {

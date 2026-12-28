@@ -387,7 +387,7 @@ enum WorkspaceSnapshotDiff {
         return value.isEmpty ? String(localized: "（なし）") : String(value.prefix(180))
     }
 
-    private static func hunks(oldLines: [String], newLines: [String]) -> [WorkspaceSnapshotHunk] {
+    static func hunks(oldLines: [String], newLines: [String]) -> [WorkspaceSnapshotHunk] {
         let difference = newLines.difference(from: oldLines, by: MarkdownTextFormat.identicalText)
         guard !Task.isCancelled else { return [] }
         var removed = Set<Int>()

@@ -213,12 +213,14 @@ private final class WorkspaceSecurityScope {
 final class WorkspaceDirectoryMonitor: @unchecked Sendable {
     private var stream: FSEventStreamRef?
     private var fallbackTimer: DispatchSourceTimer?
+    private let fileName: String?
     private let changed: @MainActor @Sendable () -> Void
 
-    init(root: URL, fallbackInterval: TimeInterval = 3,
+    init(root: URL, fileName: String? = nil, fallbackInterval: TimeInterval = 3,
          createStream: (URL, inout FSEventStreamContext) -> FSEventStreamRef? = WorkspaceDirectoryMonitor.createStream,
          startStream: (FSEventStreamRef) -> Bool = FSEventStreamStart,
          changed: @escaping @MainActor @Sendable () -> Void) {
+        self.fileName = fileName
         self.changed = changed
         var context = FSEventStreamContext(version: 0,
             info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
@@ -239,9 +241,18 @@ final class WorkspaceDirectoryMonitor: @unchecked Sendable {
     }
 
     static func createStream(_ root: URL, _ context: inout FSEventStreamContext) -> FSEventStreamRef? {
-        FSEventStreamCreate(nil, { _, info, _, _, _, _ in
+        FSEventStreamCreate(nil, { _, info, count, paths, flags, _ in
             guard let info else { return }
             let monitor = Unmanaged<WorkspaceDirectoryMonitor>.fromOpaque(info).takeUnretainedValue()
+            // FileEvents supplies an array of C paths. A dropped batch requires a full check.
+            if let fileName = monitor.fileName {
+                let names = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+                let rescan = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged)
+                guard (0..<count).contains(where: {
+                    flags[$0] & rescan != 0 ||
+                        (String(cString: names[$0]) as NSString).lastPathComponent.caseInsensitiveCompare(fileName) == .orderedSame
+                }) else { return }
+            }
             let changed = monitor.changed
             Task { @MainActor in changed() }
         }, &context, [root.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5,
