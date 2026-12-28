@@ -20,9 +20,11 @@
 
 [ExternalDocumentChanges](../Sources/MKTownEditor/ExternalDocumentChanges.swift) は更新日時やサイズが変わらない上書きも検出できるよう、ファイルのバイト列を比較する。保存用のデータを作成しただけでは書き込みの成功は分からない。実際のファイルと一致したときに、保存時の本文と書式を比較の基準にする。これにより、保存時に行末空白を削った場合や、保存直後に次の編集を始めた場合にも自分の保存で本文を置き換えない。
 
-実際の `DocumentGroup` でプレビューから本文を変更した直後に、`NSDocument.isDocumentEdited` と `hasUnautosavedChanges` がともに偽のままになる例があった。このため両フラグに加えて、最後に読み込んだ版または保存を確認した版と、現在の本文・文字コード・改行形式などを照合する。再読み込みには `NSDocument.revert(toContentsOf:ofType:)` を使い、保存状態と取り消し履歴も更新する。
+実際の `DocumentGroup` でプレビューから本文を変更した直後に、`NSDocument.isDocumentEdited` と `hasUnautosavedChanges` がともに偽のままになる例があった。このため両フラグに加えて、最後に読み込んだ版または保存を確認した版と、現在の本文・文字コード・改行形式などを照合する。
+
+以前は、照合した後に `NSDocument.revert(toContentsOf:ofType:)` で元のパスを開き直していた。照合と反映の間にファイルが差し替わると、確認していない版で未保存の編集を置き換えてしまう。[PR #222 の指摘](https://github.com/log5r/mk-town-editor/pull/222#discussion_r5071280988) を受け、メモリに読み込んで照合したバイト列から `FileWrapper` を作り、`NSDocument.read(from:ofType:)` に渡すようにした。読み込みが成功した場合だけ、その版の更新日時を設定し、変更カウントと取り消し履歴をクリアする。照合後の書き込みは次の変更通知で扱う。
 
 ## 検証
 
-- [ExternalDocumentChangesTests](../Tests/MKTownEditorTests/ExternalDocumentChangesTests.swift) で同じ日時・サイズの差し替え、保存直後の入力、競合の維持と再読み込み、比較後の再変更、読み込み失敗を検査する。Xcode の macOS テストでは実際の書類ウインドウを開き、ファイルの差し替えと直接書き込み、未保存の本文の保護も確認する。
+- [ExternalDocumentChangesTests](../Tests/MKTownEditorTests/ExternalDocumentChangesTests.swift) で同じ日時・サイズの差し替え、保存直後の入力、競合の維持と再読み込み、比較後の再変更、反映直前のファイル差し替え、読み込み失敗を検査する。Xcode の macOS テストでは実際の書類ウインドウを開き、ファイルの差し替えと直接書き込み、未保存の本文の保護も確認する。
 - [EditorSourceSplitTests](../Tests/MKTownEditorTests/EditorSourceSplitTests.swift) で分割表示の選択範囲とスクロール位置、片方のペインで変換中の入力を検査する。

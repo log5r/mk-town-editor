@@ -88,7 +88,14 @@ final class ExternalDocumentChanges {
                     try await Task.sleep(for: .milliseconds(200))
                 }
                 let revision = history.revision
-                let data = try await DocumentWork.perform { try Data(contentsOf: url) }
+                let (data, modificationDate) = try await DocumentWork.perform {
+                    // Materialize only a regular file, without mapping bytes that a writer can change.
+                    let file = try FileWrapper(url: url.resolvingSymlinksInPath(), options: .withoutMapping)
+                    guard file.isRegularFile, let bytes = file.regularFileContents else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    return (bytes, file.fileAttributes[FileAttributeKey.modificationDate.rawValue] as? Date)
+                }
                 guard let self, !Task.isCancelled, document.wrappedValue.diskHistory === history,
                       let owner = window?.windowController?.document as? NSDocument,
                       owner.fileURL?.standardizedFileURL == url.standardizedFileURL,
@@ -123,8 +130,11 @@ final class ExternalDocumentChanges {
                     if conflict?.data != data { conflict = Conflict(data: data, disk: disk) }
                     return
                 }
-                // Let AppKit update the file date, change count and undo history together.
-                try owner.revert(toContentsOf: url, ofType: type)
+                // Reopening the path here can discard edits in favor of a different, unreviewed version.
+                try owner.read(from: FileWrapper(regularFileWithContents: data), ofType: type)
+                owner.fileModificationDate = modificationDate
+                owner.updateChangeCount(.changeCleared)
+                owner.undoManager?.removeAllActions()
                 session.didReloadDocument()
                 conflict = nil
             } catch {

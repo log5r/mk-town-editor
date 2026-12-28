@@ -42,9 +42,17 @@ final class ExternalDocumentChangesTests: XCTestCase {
 
     private final class Owner: NSDocument {
         var reloaded: [Data] = []
+        var beforeRead: (() throws -> Void)?
 
         override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+            try beforeRead?()
             reloaded.append(try Data(contentsOf: url))
+        }
+
+        override nonisolated func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
+            try MainActor.assumeIsolated { try beforeRead?() }
+            let bytes = try XCTUnwrap(fileWrapper.regularFileContents)
+            MainActor.assumeIsolated { reloaded.append(bytes) }
         }
     }
 
@@ -117,6 +125,44 @@ final class ExternalDocumentChangesTests: XCTestCase {
         await f.check(reload: updated).value
         XCTAssertEqual(f.owner.reloaded, [latest])
         XCTAssertNil(f.changes.conflict)
+    }
+
+    func testConfirmedReloadUsesValidatedBytesWhenFileChangesAtApplyTime() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        f.document.text = "unsaved"
+        let reviewed = Data("reviewed".utf8), replacement = Data("unreviewed".utf8)
+        try reviewed.write(to: f.url)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: f.url.path)
+        f.owner.updateChangeCount(.changeDone)
+        await f.check().value
+        let change = try XCTUnwrap(f.changes.conflict)
+        let url = f.url
+        f.owner.beforeRead = { try replacement.write(to: url, options: .atomic) }
+        await f.check(reload: change).value
+        XCTAssertEqual(f.owner.reloaded, [reviewed])
+        XCTAssertEqual(try Data(contentsOf: url), replacement)
+        XCTAssertEqual(f.owner.fileURL, url)
+        XCTAssertEqual(f.owner.fileModificationDate, date)
+        XCTAssertFalse(f.owner.isDocumentEdited)
+        XCTAssertFalse(f.owner.hasUnautosavedChanges)
+    }
+
+    func testFailedReadDoesNotClearEdits() async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        f.document.text = "unsaved"
+        f.owner.updateChangeCount(.changeDone)
+        try Data("reviewed".utf8).write(to: f.url)
+        await f.check().value
+        let change = try XCTUnwrap(f.changes.conflict)
+        f.owner.beforeRead = { throw CocoaError(.fileReadUnknown) }
+        await f.check(reload: change).value
+        XCTAssertNotNil(f.changes.failure)
+        XCTAssertEqual(f.document.text, "unsaved")
+        XCTAssertTrue(f.owner.isDocumentEdited)
+        XCTAssertTrue(f.owner.reloaded.isEmpty)
     }
 
     func testSelfSaveDoesNotReloadOrLoseNewerEdits() async throws {
