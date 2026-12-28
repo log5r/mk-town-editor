@@ -187,7 +187,11 @@ bash Tools/ci.sh
 
 このコマンドは3つのチェックを順に実行し、失敗した時点で止まります。`bash Tools/ci.sh test`のように`python`・`test`・`release`を指定すると、そのチェックだけを実行します。
 
-[GitHub ActionsのCI](.github/workflows/ci.yml)は`main`へのpush・Pull Request・手動実行時に動作します。macOS 27 / Xcode 27.0で上の3つのチェックとiOSのコンパイルを実行し、macOS 26で[画像の文字認識](docs/continuity-camera.md#実装と検証)も検証します。各ジョブは並列に実行し、依存ライブラリの取得結果は`Package.resolved`ごとにキャッシュします。実行ログはActionsの`ci-results-`で始まるジョブごとのアーティファクトから7日間ダウンロードできます。実行時間の内訳と短縮策は[CIの実行時間と短縮策](docs/ci-performance.md)にまとめています。
+[GitHub ActionsのCI](.github/workflows/ci.yml)は通常のPull Requestで、macOS 27 / Xcode 27.0の3ジョブを並列実行します。PythonテストとiOSコンパイルを同じMacで順に行い、SwiftテストとReleaseビルドはそれぞれ別のMacで行います。関連ファイルの変更時と手動実行時は、macOS 26で[画像の文字認識](docs/continuity-camera.md#実装と検証)も検証します。
+
+`main`へのpush時は、LinuxでPRの成功記録とマージ結果を照合します。検証済みの内容と一致すればmacOSジョブを省略します。直接push、判定できない場合、CI設定や依存の固定ファイルを変更した場合は検証します。すべての検証を明示的に実行するには、Actionsの「CI」から「Run workflow」を選びます。
+
+依存ライブラリの取得結果は`Package.resolved`ごとにキャッシュします。実行ログはActionsの`ci-results-`で始まるアーティファクトから7日間ダウンロードできます。[CIの実行時間と短縮策](docs/ci-performance.md)に実行条件と調査結果をまとめています。
 
 CIではiOSアプリとiOSユニットテストのコンパイルも検査します。Duoシミュレータでのテスト実行手順は[iOS版の検証](docs/iphone-duo-support.md#検証)にあります。
 

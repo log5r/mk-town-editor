@@ -1,4 +1,7 @@
 name: CI
+# Actions API の head_sha は PR 先端。実際に checkout する仮マージ SHA も記録する。
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('PR #{0} merge {1}', github.event.number, github.sha) || '' }}
 
 on:
   push:
@@ -13,14 +16,44 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# 各ジョブは独立して並列に実行する。SwiftPMを使うジョブは、依存リポジトリの
-# クローン（キャッシュなしで約3分）を省くため、同じキーのキャッシュを共有する。
-# swiftコマンドとxcodebuildはどちらも ~/Library/Caches/org.swift.swiftpm を参照する。
 jobs:
+  # main のみ。照合できない場合は通常どおり macOS で検証する。
+  reuse:
+    name: Check for verified PR
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 照合環境が使えなくても、後続の実際の検証で合否を決める。
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      verified: ${{ steps.check.outputs.verified }}
+    steps:
+      - name: Check out merge and parents
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Match the tested merge tree
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 Tools/ci_reuse.py
+
+  # PR・手動実行では reuse がスキップされても3ジョブを並列に開始する。
+  # swift と xcodebuild で SwiftPM のリポジトリキャッシュを共有する。
   script-tests:
-    name: Script tests
+    name: Script tests and iOS build
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' }}
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 30
+    outputs:
+      skip-live-text: ${{ steps.changes.outputs.skip-live-text }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
     defaults:
@@ -30,19 +63,54 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 2
           persist-credentials: false
+
+      - name: Check Live Text inputs
+        id: changes
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # 削除・改名も含めて比較する。比較元を取得できないときは実行する。
+          if git diff --quiet --no-renames "$BASE_SHA" "$GITHUB_SHA" -- \
+            Sources/MKTownEditor/ImageTextRecognizer.swift \
+            Tests/MKTownEditorTests/ImageTextRecognizerTests.swift \
+            Tools/test-live-text.sh Tools/ci.sh Tools/ci_reuse.py .github/workflows/ci.yml
+          then
+            echo 'skip-live-text=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Configure Japanese test locale
         run: |
           defaults write NSGlobalDomain AppleLanguages -array ja en
           defaults write NSGlobalDomain AppleLocale -string ja_JP
 
+      - name: Cache SwiftPM dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'MKTownEditor.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
       - name: Run Python script tests
+        id: scripts
         env:
           CI_ARTIFACTS_DIR: ${{ runner.temp }}/ci-results
         run: |
           mkdir -p "$CI_ARTIFACTS_DIR"
           bash Tools/ci.sh python 2>&1 | tee "$CI_ARTIFACTS_DIR/script-tests.log"
+
+      - name: Compile iOS app and unit tests
+        # Python テストの失敗は残し、準備に失敗したときとキャンセル時はビルドしない。
+        if: ${{ !cancelled() && (steps.scripts.outcome == 'success' || steps.scripts.outcome == 'failure') }}
+        env:
+          CI_ARTIFACTS_DIR: ${{ runner.temp }}/ci-results
+        run: |
+          mkdir -p "$CI_ARTIFACTS_DIR"
+          xcodebuild -project MKTownEditor.xcodeproj -scheme MKTownEditorMobile \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/mobile-derived-data" \
+            build-for-testing CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$CI_ARTIFACTS_DIR/mobile-build.log"
 
       - name: Upload CI log
         if: ${{ always() }}
@@ -55,6 +123,8 @@ jobs:
 
   unit-tests:
     name: Unit tests
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -109,6 +179,8 @@ jobs:
   # 実画像の認識をスキップなしで検証する。
   live-text:
     name: Live Text
+    needs: [reuse, script-tests]
+    if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' && needs.script-tests.outputs.skip-live-text != 'true' }}
     runs-on: macos-26
     timeout-minutes: 15
     env:
@@ -135,6 +207,8 @@ jobs:
 
   release-build:
     name: Release build
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -166,46 +240,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ci-results-release-build
-          path: ${{ runner.temp }}/ci-results/
-          if-no-files-found: ignore
-          retention-days: 7
-
-  ios-build:
-    name: iOS build
-    runs-on: xcode-27
-    timeout-minutes: 30
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Cache SwiftPM dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/Library/Caches/org.swift.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'MKTownEditor.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
-      - name: Compile iOS app and unit tests
-        env:
-          CI_ARTIFACTS_DIR: ${{ runner.temp }}/ci-results
-        run: |
-          mkdir -p "$CI_ARTIFACTS_DIR"
-          xcodebuild -project MKTownEditor.xcodeproj -scheme MKTownEditorMobile \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/mobile-derived-data" \
-            build-for-testing CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$CI_ARTIFACTS_DIR/mobile-build.log"
-
-      - name: Upload CI log
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: ci-results-ios-build
           path: ${{ runner.temp }}/ci-results/
           if-no-files-found: ignore
           retention-days: 7
